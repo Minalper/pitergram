@@ -22,7 +22,7 @@ use crate::{App, AppWindow, MediaCell, format, run, tg, ui, with_app};
 
 /// Decoded thumbnails kept at once. A screen shows a dozen at most; the rest
 /// is the margin the list creates above and below.
-const THUMB_BUDGET: usize = 24 * 1024 * 1024;
+const THUMB_BUDGET: usize = 4 * 1024 * 1024;
 /// Tallest a single picture is drawn, in logical pixels.
 const MAX_HEIGHT: f32 = 420.0;
 /// Widest a single picture is drawn (the bubble may shrink it further).

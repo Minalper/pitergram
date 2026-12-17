@@ -1,5 +1,5 @@
 name: Feature Request
-description: Suggest an improvement or lightweight feature for Oxigram
+description: Suggest an improvement or lightweight feature for Pitergram
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
@@ -7,11 +7,11 @@ body:
     id: summary
     attributes:
       label: Feature description
-      description: What would you like Oxigram to do?
+      description: What would you like Pitergram to do?
     validations:
       required: true
   - type: textarea
     id: use_case
     attributes:
       label: Why is this useful?
-      description: Describe the workflow or problem this feature solves while keeping Oxigram fast and lightweight.
+      description: Describe the workflow or problem this feature solves while keeping Pitergram fast and lightweight.

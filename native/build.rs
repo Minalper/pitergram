@@ -15,8 +15,8 @@ fn main() {
         println!("cargo:rerun-if-changed=icons/icon.ico");
         let mut res = tauri_winres::WindowsResource::new();
         res.set_icon("icons/icon.ico");
-        res.set("ProductName", "Oxigram");
-        res.set("FileDescription", "Oxigram");
+        res.set("ProductName", "Pitergram");
+        res.set("FileDescription", "Pitergram");
         res.compile().expect("failed to embed the Windows icon");
     }
 }

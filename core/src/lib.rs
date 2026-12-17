@@ -4,6 +4,8 @@
 //! front end over this crate.
 
 pub mod actions;
+#[cfg(windows)]
+pub mod calls;
 pub mod chats;
 pub mod config;
 pub mod error;

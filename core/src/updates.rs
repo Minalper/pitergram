@@ -31,6 +31,14 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UiEvent {
+    #[cfg(windows)]
+    Voice {
+        id: i64,
+        user: i64,
+        status: String,
+        incoming: bool,
+        failure: bool,
+    },
     /// A message was sent or received in `message.peer_id`.
     Message {
         message: MessageRow,
@@ -111,6 +119,10 @@ pub trait Notifier: Send + Sync {
 /// cache alone keeps up.
 #[derive(Default)]
 pub struct UiSink {
+    #[cfg(windows)]
+    pub(crate) calls: Mutex<Option<mpsc::Sender<crate::calls::Command>>>,
+    #[cfg(windows)]
+    pub(crate) hangup: Mutex<Option<(i64, tokio::sync::oneshot::Sender<()>)>>,
     channel: Mutex<Option<Box<dyn EventSink>>>,
     /// For system notifications; set once at start-up.
     notifier: std::sync::OnceLock<Box<dyn Notifier>>,
@@ -178,9 +190,7 @@ impl UiSink {
         notifier.show(title, body, photo.map(|photo| (message.peer_id, photo)));
     }
 
-    /// Tells the user about an incoming call. Oxigram cannot carry the audio,
-    /// so the call is answered — or not — in Telegram's own app.
-    pub fn notify_call(&self, db: &Db, caller_id: i64) {
+    pub fn notify_call(&self, db: &Db, caller_id: i64, body: String) {
         let Some(notifier) = self.notifier.get() else { return };
         let peer_id = PeerId::user(caller_id).map(chats::dialog_id);
         let name = match (peer_id, db.lock()) {
@@ -188,7 +198,7 @@ impl UiSink {
             _ => String::new(),
         };
         let title = if name.is_empty() { tr!("Incoming call") } else { name };
-        notifier.show(title, tr!("Answer it in the Telegram app: calls are not supported yet"), None);
+        notifier.show(title, body, None);
     }
 
     pub fn attach(&self, sink: Box<dyn EventSink>) {
@@ -205,7 +215,7 @@ impl UiSink {
         }]);
     }
 
-    fn send(&self, events: Vec<UiEvent>) {
+    pub(crate) fn send(&self, events: Vec<UiEvent>) {
         if events.is_empty() {
             return;
         }
@@ -219,7 +229,29 @@ impl UiSink {
     }
 }
 
-pub async fn run(client: Client, receiver: mpsc::Receiver<UpdatesLike>, db: Db, ui: Arc<UiSink>) {
+pub async fn run(
+    client: Client,
+    #[cfg(windows)] me: i64,
+    receiver: mpsc::Receiver<UpdatesLike>,
+    db: Db,
+    ui: Arc<UiSink>,
+) {
+    #[cfg(windows)]
+    {
+        let (tx, rx) = mpsc::channel(128);
+        *ui.calls.lock().unwrap() = Some(tx);
+        // Dropping the account update task also stops media and callbacks.
+        tokio::select! {
+            _ = crate::calls::run(&client, me, &db, &ui, rx) => (),
+            _ = stream_events(client.clone(), receiver, db.clone(), ui.clone()) => (),
+        }
+        ui.reset_calls();
+    }
+    #[cfg(not(windows))]
+    stream_events(client, receiver, db, ui).await;
+}
+
+async fn stream_events(client: Client, receiver: mpsc::Receiver<UpdatesLike>, db: Db, ui: Arc<UiSink>) {
     // Missed messages are not replayed: every chat is refetched when opened.
     let configuration = UpdatesConfiguration { catch_up: false };
     let mut stream = match client.stream_updates(receiver, configuration).await {
@@ -357,12 +389,26 @@ fn apply(db: &Db, ui: &UiSink, update: Update) -> Option<UiEvent> {
 fn raw_event(db: &Db, ui: &UiSink, update: tl::enums::Update) -> Option<UiEvent> {
     use tl::enums::Update as U;
     match update {
-        // A call to this account: Oxigram has no audio stack, so it only says
-        // who is calling; the call itself is answered in Telegram's app.
-        U::PhoneCall(call) => {
-            if let tl::enums::PhoneCall::Requested(request) = call.phone_call {
-                ui.notify_call(db, request.participant_id);
+        #[cfg(windows)]
+        U::PhoneCallSignalingData(signal) => {
+            if (1..=65536).contains(&signal.data.len()) {
+                ui.voice(crate::calls::Command::Signal(signal.phone_call_id, signal.data));
             }
+            None
+        }
+        U::PhoneCall(call) => {
+            if let tl::enums::PhoneCall::Requested(request) = &call.phone_call {
+                if !cfg!(windows) || request.video {
+                    ui.notify_call(
+                        db,
+                        request.admin_id,
+                        tr!("Answer it in the Telegram app: calls are not supported yet"),
+                    );
+                    return None;
+                }
+            }
+            #[cfg(windows)]
+            ui.voice(crate::calls::Command::Update(call.phone_call));
             None
         }
         U::ReadHistoryOutbox(read) => {

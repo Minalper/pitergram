@@ -99,11 +99,11 @@ impl LayoutWithoutLineBreaksBuilder {
             {
                 let mut iter =
                     core::iter::once(parley::style::FontFamilyName::named(family.as_str()))
-                        .chain(core::iter::once(flags))
+                        .chain([flags, parley::style::FontFamilyName::named("Open Sans")])
                         .chain(fallback_family_iter);
                 &core::array::from_fn::<
                     _,
-                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 2 },
+                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 3 },
                     _,
                 >(|_| iter.next().unwrap())
             } else {

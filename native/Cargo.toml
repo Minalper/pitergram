@@ -1,7 +1,7 @@
 [package]
 name = "oxigram-native"
-version = "0.4.3"
-description = "Oxigram with a native window: no WebView"
+version = "0.1.0"
+description = "Pitergram with a native window: no WebView"
 authors = ["Timon2306"]
 license = "MIT"
 edition = "2024"
@@ -59,6 +59,9 @@ tauri-winrt-notification = "0.8"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Imaging",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_Security",
@@ -117,10 +120,10 @@ tauri-winres = "0.3"
 # Installers: `cargo install cargo-packager --locked`, then, from native/,
 # `cargo packager --release` (formats are picked per OS below).
 [package.metadata.packager]
-product-name = "Oxigram"
-identifier = "app.oxigram.desktop"
-description = "Oxigram, a fast Telegram client with a native window"
-long-description = "Oxigram is a Telegram client with a native window instead of a WebView."
+product-name = "Pitergram"
+identifier = "app.pitergram.desktop"
+description = "Pitergram, a fast Telegram client with a native window"
+long-description = "Pitergram is a Telegram client with a native window instead of a WebView."
 authors = ["Timon2306"]
 license-file = "../LICENSE"
 category = "SocialNetworking"

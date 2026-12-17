@@ -51,7 +51,7 @@ pub fn wire(window: &AppWindow) {
     window.on_forgot_passcode(|| {
         crate::menus::confirm(
             &tr!("Forgot the passcode?"),
-            &tr!("It cannot be recovered: the encrypted Oxigram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."),
+            &tr!("It cannot be recovered: the encrypted Pitergram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."),
             &tr!("Delete Data"),
             "",
             |_| login_step(async { tg().forget_passcode().await }),

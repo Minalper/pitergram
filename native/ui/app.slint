@@ -1,4 +1,4 @@
-// Oxigram's native window. All state lives in Rust (src/main.rs); this file
+// Pitergram's native window. All state lives in Rust (src/main.rs); this file
 // only lays it out. Sizes and colors follow the dark theme of the WebView
 // build (src/app.css, views/DialogList.svelte, views/Chat.svelte).
 
@@ -228,7 +228,7 @@ export struct MessageItem {
     multiline: bool,
     // Own text message: "Изменить" in its menu
     can-edit: bool,
-    // The post in Telegram, for what Oxigram cannot draw (`media` says what)
+    // The post in Telegram, for what Pitergram cannot draw (`media` says what)
     media-link: string,
     // Inline buttons (bots, channels)
     buttons: [ButtonRow],
@@ -304,7 +304,7 @@ export global Theme {
     out property <color> raised: root.light ? #ffffff : #17212b;
     out property <color> input: root.light ? #f1f3f5 : #242f3d;
     out property <color> hover: root.light ? #f1f3f5 : #202b36;
-    out property <color> active: root.light ? #3e88f7 : #2b5278;
+    out property <color> active: root.light ? root.accent : root.accent.mix(root.raised, 0.32);
     // Text on the selected chat
     out property <color> active-text: root.light ? #ffffff : #f5f5f5;
     out property <color> border: root.light ? #e3e6ea : #0f1923;
@@ -312,18 +312,25 @@ export global Theme {
     // Text on an outgoing bubble (blue in both looks)
     out property <color> text-out: root.light ? #ffffff : #f5f5f5;
     out property <color> dim: root.light ? #707a85 : #7f91a4;
-    out property <color> accent: root.light ? #3390ec : #5ea5e8;
+    in-out property <color> accent: #71baff;
+    in-out property <[color]> swatches;
+    in-out property <string> family: "Open Sans";
+    in-out property <bool> can-pick-font;
+    in-out property <bool> motion: true;
+    out property <duration> transition-time: root.motion ? 130ms : 0ms;
+    callback pick-accent(int);
+    callback pick-font(bool);
     out property <color> accent-text: root.light ? #ffffff : #06121f;
     out property <color> danger: root.light ? #e53935 : #ff6b6b;
     out property <color> bubble-in: root.light ? #ffffff : #182533;
-    out property <color> bubble-out: root.light ? #3d8ee6 : #2b5278;
+    out property <color> bubble-out: root.active;
     out property <color> pill: root.light ? #3c5a7852 : #0e1621b8;
-    out property <color> read-tick: root.light ? #ffffff : #6ec6ff;
+    out property <color> read-tick: root.light ? #ffffff : root.accent;
     // Menus and toasts
     out property <color> menu: root.light ? #ffffff : #1f2c3a;
     // The chat background: a vertical gradient under the doodle pattern
-    out property <color> chat-top: root.light ? #cfe3f5 : #0e1621;
-    out property <color> chat-bottom: root.light ? #d7ead9 : #0b121a;
+    out property <color> chat-top: root.accent.mix(root.bg, root.light ? 0.14 : 0.07);
+    out property <color> chat-bottom: root.light ? #f0f4fa : #0b121a;
     // The pattern is drawn in white; the light look tints it dark blue.
     out property <color> pattern-tint: root.light ? #305070 : transparent;
     out property <length> column: 820px;
@@ -457,8 +464,9 @@ component Button inherits Rectangle {
     in property <string> kind: "primary";
     callback clicked();
     height: root.kind == "link" ? 24px : 40px;
-    border-radius: 8px;
-    background: root.kind != "primary" ? transparent : touch.has-hover && root.enabled ? #74b3ee : Theme.accent;
+    border-radius: 12px;
+    background: root.kind != "primary" ? transparent : touch.has-hover && root.enabled ? (Theme.light ? Theme.accent.darker(12%) : Theme.accent.brighter(12%)) : Theme.accent;
+    animate background { duration: Theme.transition-time; easing: ease-out; }
     border-width: root.kind == "ghost" ? 1px : 0;
     border-color: #2a3949;
     opacity: root.enabled ? 1 : 0.5;
@@ -508,6 +516,7 @@ component DialogRow inherits Rectangle {
     callback zoom(length);
     height: max(66px, 66px * Theme.scale);
     background: root.item.active ? Theme.active : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.transition-time; easing: ease-out; }
     touch := TouchArea {
         clicked => {
             root.clicked();
@@ -2009,7 +2018,7 @@ component LoginCard inherits Rectangle {
                     padding: 24px;
                     spacing: 14px;
                     Text {
-                        text: root.stage == "keys" ? @tr("Telegram API keys") : root.stage == "phone" ? @tr("Sign in to Telegram") : root.stage == "code" ? @tr("Confirmation code") : root.stage == "password" ? @tr("Cloud password") : root.stage == "locked" ? @tr("Oxigram is locked") : root.stage == "qr" ? @tr("Sign in with a QR code") : "Oxigram";
+                        text: root.stage == "keys" ? @tr("Telegram API keys") : root.stage == "phone" ? @tr("Sign in to Telegram") : root.stage == "code" ? @tr("Confirmation code") : root.stage == "password" ? @tr("Cloud password") : root.stage == "locked" ? @tr("Pitergram is locked") : root.stage == "qr" ? @tr("Sign in with a QR code") : "Pitergram";
                         color: Theme.text;
                         font-size: 18px;
                         font-weight: 600;
@@ -2038,7 +2047,7 @@ component LoginCard inherits Rectangle {
                     if root.stage == "keys": VerticalLayout {
                         spacing: 14px;
                         Text {
-                            text: @tr("Oxigram works only with your own keys. Get an api_id and api_hash at my.telegram.org → API development tools.");
+                            text: @tr("Pitergram works only with your own keys. Get an api_id and api_hash at my.telegram.org → API development tools.");
                             color: Theme.dim;
                             wrap: word-wrap;
                             width: root.text-width;
@@ -2752,8 +2761,10 @@ component ToggleRow inherits Rectangle {
                 height: 18px;
                 border-radius: 9px;
                 background: root.option.on ? Theme.accent : Theme.input;
+                animate background { duration: Theme.transition-time; easing: ease-out; }
                 Rectangle {
                     x: root.option.on ? parent.width - self.width - 3px : 3px;
+                    animate x { duration: Theme.transition-time; easing: ease-out; }
                     y: 3px;
                     width: 12px;
                     height: 12px;
@@ -3017,7 +3028,7 @@ component SettingsPanel inherits Rectangle {
                     spacing: 10px;
                     Text {
                         text: root.passcode-on
-                            ? @tr("Oxigram data on this computer is encrypted. It can't be read without the code; when locked, Oxigram disconnects from Telegram.")
+                            ? @tr("Pitergram data on this computer is encrypted. It can't be read without the code; when locked, Pitergram disconnects from Telegram.")
                             : @tr("The passcode encrypts the session, API keys and chat cache on this computer (Argon2id and ChaCha20-Poly1305). The code is stored only by you: a forgotten code can't be recovered.");
                         color: Theme.dim;
                         font-size: 13px;
@@ -3174,6 +3185,40 @@ component SettingsPanel inherits Rectangle {
             }
 
             if root.page == "general": SettingsCard {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Text { text: @tr("Accent colour"); color: Theme.text; font-weight: 600; }
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 4px;
+                        for shade[i] in Theme.swatches: Rectangle {
+                            horizontal-stretch: 1;
+                            accessible-role: button;
+                            accessible-label: @tr("Accent colour") + " " + (i + 1);
+                            accessible-action-default => { Theme.pick-accent(i); }
+                            Rectangle {
+                                width: 32px; height: 32px; border-radius: 16px;
+                                background: shade;
+                                StrokeIcon {
+                                    visible: Theme.accent == shade;
+                                    x: 6px; y: 6px; tint: Theme.accent-text;
+                                    stroke-width: 3px; commands: "M5 12l5 5L19 7";
+                                }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { Theme.pick-accent(i); } }
+                        }
+                    }
+                }
+                if Theme.can-pick-font: SettingsRow {
+                    label: @tr("Font"); value: Theme.family;
+                    tint: Theme.accent; icon: "M4 19L11 4h2l7 15M7 14h10";
+                    clicked => { Theme.pick-font(false); }
+                }
+                if Theme.can-pick-font && Theme.family != "Segoe UI": Button {
+                    kind: "link"; text: @tr("Reset font");
+                    clicked => { Theme.pick-font(true); }
+                }
                 SettingsRow {
                     label: @tr("Language");
                     value: root.language-label;
@@ -3224,7 +3269,7 @@ component SettingsPanel inherits Rectangle {
                     padding: 12px;
                     spacing: 8px;
                     Text {
-                        text: "Oxigram " + root.version;
+                        text: "Pitergram " + root.version;
                         color: Theme.text;
                         font-size: 16px;
                         font-weight: 600;
@@ -3247,14 +3292,14 @@ component SettingsPanel inherits Rectangle {
                     }
 
                     Text {
-                        text: "github.com/Timon2306/oxigram";
+                        text: "github.com/Minalper/pitergram";
                         color: Theme.accent;
                         font-size: 14px;
                         height: 20px;
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-url("https://github.com/Timon2306/oxigram");
+                                root.open-url("https://github.com/Minalper/pitergram");
                             }
                         }
                     }
@@ -3264,7 +3309,7 @@ component SettingsPanel inherits Rectangle {
                         about-bug-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-url("https://github.com/Timon2306/oxigram/issues");
+                                root.open-url("https://github.com/Minalper/pitergram/issues");
                             }
                         }
                         HorizontalLayout {
@@ -3367,7 +3412,7 @@ component SettingsPanel inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    in property <string> window-title: "Oxigram";
+    in property <string> window-title: "Pitergram";
     // Sign-in: where the code went, resending it, the QR code
     in property <string> code-hint;
     in property <string> resend-text;
@@ -3425,7 +3470,7 @@ export component AppWindow inherits Window {
     // lost its old picture (it came back transparent until hovered).
     in property <bool> repaint-flip;
     background: root.repaint-flip ? Theme.bg.darker(0.01) : Theme.bg;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.family;
     default-font-size: 15px;
 
     // Login
@@ -3458,6 +3503,12 @@ export component AppWindow inherits Window {
     // Open chat
     in property <bool> chat-open;
     in property <string> chat-title;
+    in property <bool> voice-available;
+    in property <bool> voice-incoming;
+    in property <string> voice-id;
+    in property <string> voice-status;
+    callback voice-dial();
+    callback voice-action(string, bool);
     in property <string> chat-initial;
     in property <color> chat-color;
     in property <image> chat-photo;
@@ -4373,6 +4424,16 @@ export component AppWindow inherits Window {
                 Rectangle {
                     height: 52px;
                     background: Theme.raised;
+                    if root.voice-available && root.voice-id == "" && !root.select-mode: Button {
+                        x: parent.width - 160px;
+                        y: 8px;
+                        width: 104px;
+                        height: 36px;
+                        z: 5;
+                        kind: "ghost";
+                        text: @tr("Call");
+                        clicked => { root.voice-dial(); }
+                    }
                     // The magnifier at the right edge searches the chat.
                     Rectangle {
                         x: parent.width - 48px;
@@ -4402,7 +4463,7 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         padding-left: 14px;
-                        padding-right: 14px;
+                        padding-right: root.voice-available && root.voice-id == "" ? 164px : 52px;
                         spacing: 10px;
                         VerticalLayout {
                             alignment: center;
@@ -5947,7 +6008,7 @@ export component AppWindow inherits Window {
                 padding-right: 14px;
                 height: 40px;
                 Text {
-                    text: "Oxigram " + root.version;
+                    text: "Pitergram " + root.version;
                     color: Theme.dim;
                     font-size: 12px;
                     vertical-alignment: center;
@@ -5964,7 +6025,7 @@ export component AppWindow inherits Window {
                             mouse-cursor: pointer;
                             clicked => {
                                 root.drawer-open = false;
-                                root.open-link("https://github.com/Timon2306/oxigram/issues");
+                                root.open-link("https://github.com/Minalper/pitergram/issues");
                             }
                         }
                         drawer-bug-row := HorizontalLayout {
@@ -7101,6 +7162,34 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if root.voice-id != "" && root.stage == "ready": Rectangle {
+        height: 52px;
+        y: 0;
+        background: Theme.raised;
+        TouchArea { }
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Text {
+                text: root.voice-status;
+                color: Theme.text;
+                font-size: 15px * Theme.scale;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.voice-incoming: Button {
+                width: 120px;
+                text: @tr("Answer");
+                clicked => { root.voice-action(root.voice-id, true); }
+            }
+            DangerButton {
+                text: root.voice-incoming ? @tr("Decline") : @tr("Hang up");
+                clicked => { root.voice-action(root.voice-id, false); }
             }
         }
     }

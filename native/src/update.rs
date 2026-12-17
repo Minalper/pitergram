@@ -111,6 +111,11 @@ fn install() {
             return;
         }
     }
+    // Portable users must replace the files beside their existing profile.
+    if crate::portable_home().is_some() {
+        crate::links::open_url(&release.page);
+        return;
+    }
     // No installer for this system in the release: its page.
     let Some(asset) = release.asset.clone() else {
         crate::links::open_url(&release.page);
@@ -121,7 +126,7 @@ fn install() {
         window.set_update_progress(0.0);
         window.set_update_status(tr!("Downloading…").into());
     }
-    let dir = std::env::temp_dir().join("oxigram-update");
+    let dir = std::env::temp_dir().join("pitergram-update");
     let proxy = tg().proxy();
     let total = asset.size;
     let last = Arc::new(AtomicI32::new(-1));
@@ -169,7 +174,7 @@ fn install() {
 fn hand_over(path: &Path) {
     #[cfg(windows)]
     {
-        // The NSIS installer replaces the program; Oxigram quits so its exe
+        // The NSIS installer replaces the program; Pitergram quits so its exe
         // is free, and the installer starts it again at the end.
         if open_file(path) {
             status(&tr!("Starting the installer…"));
@@ -197,7 +202,7 @@ fn hand_over(path: &Path) {
     #[cfg(target_os = "macos")]
     {
         if open_file(path) {
-            status(&tr!("Drag Oxigram to Applications, then restart"));
+            status(&tr!("Drag Pitergram to Applications, then restart"));
         } else {
             status(&tr!("Image downloaded: {}", path.display()));
         }

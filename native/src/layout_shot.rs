@@ -43,6 +43,13 @@ fn layout_shot() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
+    let look = crate::settings::Settings { accent: 2, animations: false, ..Default::default() };
+    crate::settings::show_look(&ui, look.clone());
+    let theme = ui.global::<crate::Theme>();
+    assert_eq!(theme.get_family().as_str(), look.font_family);
+    assert!(!theme.get_motion());
+    theme.set_can_pick_font(cfg!(windows));
+    ui.set_saver_options(ModelRc::new(VecModel::from(look.options())));
     ui.set_stage("ready".into());
     let dialogs: Vec<DialogItem> = (0..14)
         .map(|i| DialogItem {

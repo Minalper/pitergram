@@ -1,4 +1,4 @@
-//! Start with the system. Windows: HKCU Run value "Oxigram"; Linux: an XDG
+//! Start with the system. Windows: HKCU Run value "Pitergram"; Linux: an XDG
 //! autostart .desktop file; macOS: a LaunchAgent. All start the exe with
 //! `--autostart`, which keeps the window in the tray.
 
@@ -38,7 +38,7 @@ mod imp {
     use windows::core::{PCWSTR, w};
 
     const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const NAME: PCWSTR = w!("Oxigram");
+    const NAME: PCWSTR = w!("Pitergram");
 
     pub fn command(exe: &Path) -> String {
         format!("\"{}\" {}", exe.display(), super::FLAG)
@@ -114,7 +114,7 @@ mod imp {
             let _ = std::fs::create_dir_all(dir);
         }
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Oxigram\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            "[Desktop Entry]\nType=Application\nName=Pitergram\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
             command(exe)
         );
         let _ = std::fs::write(path, text);
@@ -136,7 +136,7 @@ mod imp {
 mod imp {
     use std::path::{Path, PathBuf};
 
-    const LABEL: &str = "app.oxigram.desktop";
+    const LABEL: &str = "app.pitergram.desktop";
 
     fn file() -> Option<PathBuf> {
         Some(dirs::home_dir()?.join("Library/LaunchAgents").join(format!("{LABEL}.plist")))

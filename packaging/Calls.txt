@@ -1,0 +1,7 @@
+Pitergram • Windows x64
+
+Звонки один на один экспериментальные. Разрешите доступ к микрофону Windows. При прямом соединении собеседник может увидеть IP. WebRTC не использует прокси Telegram. Для проверки ключа сравните эмодзи с собеседником. После первого звонка библиотека остаётся загруженной до выхода.
+
+NTgCalls 3.0.7 (LGPL-3.0), unmodified shared library; replaceable with an ABI-compatible build. See NTgCalls-LICENSE, GPL-3.txt and THIRD_PARTY_NOTICES.md.
+Source and build instructions: https://github.com/pytgcalls/ntgcalls/tree/v3.0.7
+Binary: https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip

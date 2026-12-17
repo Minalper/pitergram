@@ -723,7 +723,7 @@ async fn send_group(
 fn describe(err: &UiError) -> String {
     match err.code.as_str() {
         "FILE_EMPTY" => tr!("The file is empty."),
-        "FILE_TOO_BIG" => tr!("The file is too big: Oxigram sends files up to 512 MB."),
+        "FILE_TOO_BIG" => tr!("The file is too big: Pitergram sends files up to 512 MB."),
         "FILE_READ" => tr!("Could not read the file. It may have been deleted or be in use by another program."),
         "UPLOAD_FAILED" => tr!("Could not upload the file. Check your connection and try again."),
         "CAPTION_TOO_LONG" => tr!("The caption is longer than 1024 characters."),

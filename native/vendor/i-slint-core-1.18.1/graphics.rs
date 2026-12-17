@@ -144,6 +144,8 @@ impl FontRequest {
                 .as_ref()
                 .map(|family| fontique::QueryFamily::from(family.as_str()))
                 .into_iter()
+                // OXIGRAM: a saved font can disappear on a different portable host.
+                .chain([fontique::QueryFamily::from("Open Sans")])
                 .chain(
                     sharedfontique::FALLBACK_FAMILIES
                         .into_iter()

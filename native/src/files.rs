@@ -1,5 +1,5 @@
 //! Files (documents) in messages: the card in the bubble, downloading into
-//! Downloads/Oxigram with progress and cancel, opening with the system's
+//! Downloads/Pitergram with progress and cancel, opening with the system's
 //! application, "Показать в папке" and "Сохранить как…".
 //!
 //! Nothing downloads by itself: only a click on the card or the menu starts
@@ -109,9 +109,9 @@ fn safe_name(name: &str) -> String {
         .to_owned()
 }
 
-/// Downloads/Oxigram.
+/// Downloads/Pitergram.
 fn default_dir() -> Option<PathBuf> {
-    dirs::download_dir().map(|dir| dir.join("Oxigram"))
+    dirs::download_dir().map(|dir| dir.join("Pitergram"))
 }
 
 fn row_of(id: i32) -> Option<MessageRow> {

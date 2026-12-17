@@ -442,6 +442,8 @@ impl Telegram {
         if let Some(receiver) = connection.updates.take() {
             connection.update_task = Some(tokio::spawn(updates::run(
                 connection.client.clone(),
+                #[cfg(windows)]
+                me.id,
                 receiver,
                 Arc::clone(&connection.db),
                 Arc::clone(&self.ui),
@@ -547,7 +549,7 @@ impl Telegram {
             }
             Err(std::fs::TryLockError::WouldBlock) => Err(UiError::new(
                 "ALREADY_RUNNING",
-                "Oxigram is already running with this account",
+                "Pitergram is already running with this account",
             )),
             Err(std::fs::TryLockError::Error(err)) => Err(err.into()),
         }
@@ -561,6 +563,8 @@ impl Telegram {
         if let Some(task) = connection.update_task {
             task.abort();
             let _ = task.await;
+            #[cfg(windows)]
+            self.ui.reset_calls();
         }
         connection.client.disconnect();
         connection.pool_task.abort();

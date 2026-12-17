@@ -11,6 +11,8 @@ use slint::{ModelRc, VecModel};
 
 use crate::{AppWindow, SaverOption, menus, ui, with_app};
 
+mod palette;
+
 const FILE: &str = "native-settings.json";
 /// How many chats from the top get their history fetched ahead of time.
 pub const PREFETCH_CHATS: usize = 10;
@@ -53,6 +55,9 @@ pub struct Settings {
     /// The light look (as in the WebView build); dark by default.
     #[serde(rename = "lightTheme")]
     pub light_theme: bool,
+    pub accent: i32,
+    pub animations: bool,
+    pub font_family: String,
     /// "small", "normal" or "large" message text.
     #[serde(rename = "textSize")]
     pub text_size: String,
@@ -82,14 +87,17 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             avatars: true,
-            autoload_images: true,
-            autoplay_gifs: true,
+            autoload_images: false,
+            autoplay_gifs: false,
             custom_emoji: false,
-            prefetch_chats: true,
+            prefetch_chats: false,
             gpu_render: false,
             mute_all: false,
             autostart: false,
             light_theme: false,
+            accent: 2,
+            animations: true,
+            font_family: if cfg!(windows) { "Segoe UI" } else { "Open Sans" }.into(),
             text_size: "normal".to_owned(),
             auto_update: true,
             update_checked: 0,
@@ -135,6 +143,7 @@ impl Settings {
             "autoplayGifs" => &mut self.autoplay_gifs,
             "customEmoji" => &mut self.custom_emoji,
             "prefetchChats" => &mut self.prefetch_chats,
+            "animations" => &mut self.animations,
             "gpuRender" => &mut self.gpu_render,
             "muteAll" => &mut self.mute_all,
             "autostart" => &mut self.autostart,
@@ -153,9 +162,11 @@ impl Settings {
             ("autoplayGifs", tr!("Play GIFs and stickers"), tr!("Without this, they stay still until you open them. Works together with pictures.")),
             ("customEmoji", tr!("Custom emoji in reactions"), tr!("The pictures of such reactions; click to add the same one. Without this, a single ✨ with the total count. Works together with reactions.")),
             ("prefetchChats", tr!("Preload top chats"), tr!("The top ten chats open at once, without waiting for the network.")),
+            ("animations", tr!("Animations"), tr!("Smooth buttons, switches and chat selection.")),
+            #[cfg(feature = "gpu")]
             ("gpuRender", tr!("GPU rendering"), tr!("Smoother scrolling and colour emoji, but the OpenGL driver adds about 75 MB of RAM. Applies after a restart.")),
             ("muteAll", tr!("Turn off all notifications"), tr!("System notifications about new messages are not shown.")),
-            ("autostart", tr!("Start with the system"), tr!("Oxigram starts when you sign in to the system and waits in the tray; the window does not open.")),
+            ("autostart", tr!("Start with the system"), tr!("Pitergram starts when you sign in to the system and waits in the tray; the window does not open.")),
             ("lightTheme", tr!("Light theme"), tr!("A light look instead of the dark one.")),
             ("autoUpdate", tr!("Check for updates automatically"), tr!("Once a day, one request to GitHub, through the proxy if one is set.")),
         ];
@@ -177,7 +188,7 @@ impl Settings {
 fn group(key: &str) -> &'static str {
     match key {
         "muteAll" => "notifications",
-        "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" => "general",
+        "animations" | "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" => "general",
         _ => "data",
     }
 }
@@ -208,7 +219,47 @@ fn cycle_language() {
     crate::relabel();
 }
 
+#[cfg(windows)]
+fn choose_font() -> Option<String> {
+    use windows::Win32::{Graphics::Gdi::LOGFONTW, UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::GetActiveWindow}};
+    let mut font = LOGFONTW::default();
+    let mut dialog = CHOOSEFONTW {
+        lStructSize: std::mem::size_of::<CHOOSEFONTW>() as u32,
+        hwndOwner: unsafe { GetActiveWindow() },
+        lpLogFont: &mut font,
+        Flags: CF_SCREENFONTS | CF_FORCEFONTEXIST | CF_SCALABLEONLY | CF_NOVERTFONTS | CF_NOSIZESEL | CF_NOSTYLESEL,
+        ..Default::default()
+    };
+    if !unsafe { ChooseFontW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    let end = font.lfFaceName.iter().position(|&c| c == 0)?;
+    String::from_utf16(&font.lfFaceName[..end]).ok().filter(|s| !s.is_empty())
+}
+
 pub fn wire(window: &AppWindow) {
+    use slint::ComponentHandle;
+    let theme = window.global::<crate::Theme>();
+    theme.on_pick_accent(|index| {
+        with_app(|app| {
+            app.settings.accent = palette::selected(index) as i32;
+            app.settings.save();
+        });
+        if let Some(ui) = ui() { apply_look(&ui); }
+    });
+    #[cfg(windows)]
+    {
+        theme.set_can_pick_font(true);
+        theme.on_pick_font(|reset| {
+            let family = if reset { Settings::default().font_family }
+                else if let Some(name) = choose_font() { name } else { return };
+            with_app(|app| {
+                app.settings.font_family = family;
+                app.settings.save();
+            });
+            if let Some(ui) = ui() { apply_look(&ui); }
+        });
+    }
     window.on_cycle_text_size(cycle_text_size);
     window.on_zoom_ui(zoom_ui);
     window.on_cycle_language(cycle_language);
@@ -241,7 +292,7 @@ pub fn wire(window: &AppWindow) {
             "muteAll" => crate::notify::set_mute_all(on),
             "autostart" => crate::autostart::set(on),
             "prefetchChats" if on => crate::prefetch_top(),
-            "lightTheme" => {
+            "animations" | "lightTheme" => {
                 if let Some(ui) = ui() {
                     apply_look(&ui);
                 }
@@ -283,16 +334,25 @@ fn size_label(size: &str) -> String {
 
 /// Puts the theme and the text size from the settings on screen.
 pub fn apply_look(ui: &AppWindow) {
+    if let Some(settings) = with_app(|app| app.settings.clone()) {
+        show_look(ui, settings);
+    }
+}
+
+pub(crate) fn show_look(ui: &AppWindow, settings: Settings) {
     use slint::ComponentHandle;
-    let Some((light, size, ui_scale)) =
-        with_app(|app| (app.settings.light_theme, app.settings.text_size.clone(), app.settings.ui_scale))
-    else {
-        return;
-    };
     let theme = ui.global::<crate::Theme>();
-    theme.set_light(light);
-    theme.set_scale(ui_scale.unwrap_or_else(|| scale(&size)));
-    ui.set_text_size_label(size_label(&size).into());
+    theme.set_light(settings.light_theme);
+    theme.set_motion(settings.animations);
+    theme.set_family(settings.font_family.into());
+    let colors = palette::ACCENTS.map(|(day, night)| {
+        slint::Color::from_argb_encoded(0xff000000 | if settings.light_theme { day } else { night })
+    });
+    let index = palette::selected(settings.accent);
+    theme.set_accent(colors[index]);
+    theme.set_swatches(ModelRc::new(VecModel::from(colors.to_vec())));
+    theme.set_scale(settings.ui_scale.unwrap_or_else(|| scale(&settings.text_size)));
+    ui.set_text_size_label(size_label(&settings.text_size).into());
 }
 
 /// Adjusts the interface scale with Ctrl+wheel over the chat or chat list.
@@ -387,7 +447,10 @@ mod tests {
         std::fs::write(dir.join(FILE), r#"{"avatars": false, "future": 1}"#).unwrap();
         let loaded = Settings::load_from(&dir);
         assert!(!loaded.avatars);
-        assert!(loaded.prefetch_chats && !loaded.custom_emoji);
+        assert!(!loaded.prefetch_chats && !loaded.custom_emoji);
+        assert!(!loaded.autoload_images && !loaded.autoplay_gifs);
+        assert!(loaded.animations);
+        assert_eq!(loaded.accent, 2);
     }
 
     #[test]
@@ -396,6 +459,9 @@ mod tests {
         let mut s = Settings::default();
         s.avatars = false;
         s.custom_emoji = true;
+        s.accent = 3;
+        s.animations = false;
+        s.font_family = "Georgia".into();
         s.save_to(&dir);
         assert_eq!(Settings::load_from(&dir), s);
     }

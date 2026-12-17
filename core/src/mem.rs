@@ -102,7 +102,12 @@ mod imp {
             let mut ex2: PROCESS_MEMORY_COUNTERS_EX2 = zeroed();
             ex2.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
             let bytes = if K32GetProcessMemoryInfo(handle, (&raw mut ex2).cast(), ex2.cb) != 0 {
-                Some(ex2.PrivateWorkingSetSize as u64)
+                // Some runtimes return success but fill only the basic counters.
+                Some(if ex2.PrivateWorkingSetSize == 0 {
+                    ex2.WorkingSetSize as u64
+                } else {
+                    ex2.PrivateWorkingSetSize as u64
+                })
             } else {
                 // Windows builds older than 10 22H2 only know the short struct.
                 let mut basic: PROCESS_MEMORY_COUNTERS = zeroed();

@@ -3,7 +3,7 @@
 //! installer, checked against the release's SHA256SUMS.txt.
 //!
 //! Nothing else is sent: no telemetry, no identifiers, the User-Agent is
-//! "Oxigram/<version>". The request goes through the user's proxy when one
+//! "Pitergram/<version>". The request goes through the user's proxy when one
 //! is set (SOCKS5 or HTTP); the WebSocket bypass only reaches Telegram, so
 //! then GitHub is asked directly.
 
@@ -20,7 +20,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use crate::error::UiError;
 use crate::proxy::ProxyConfig;
 
-const LATEST: &str = "https://api.github.com/repos/Timon2306/oxigram/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/Minalper/pitergram/releases/latest";
 const SUMS: &str = "SHA256SUMS.txt";
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// GitHub sends assets through one or two redirects.
@@ -102,11 +102,11 @@ fn pick_asset<'a>(names: impl Iterator<Item = &'a str>, prefix: &str, suffix: &s
 pub fn platform() -> Option<(&'static str, &'static str)> {
     if cfg!(target_os = "windows") {
         let prefix = if cfg!(target_arch = "x86_64") {
-            "oxigram-windows-x64-"
+            "pitergram-windows-x64-"
         } else if cfg!(target_arch = "x86") {
-            "oxigram-windows-x86-"
+            "pitergram-windows-x86-"
         } else if cfg!(target_arch = "aarch64") {
-            "oxigram-windows-arm64-"
+            "pitergram-windows-arm64-"
         } else {
             return None;
         };
@@ -256,7 +256,7 @@ async fn open(proxy: &ProxyConfig, url: &str) -> Result<(Box<dyn Stream>, Option
         let name = ServerName::try_from(host.clone()).map_err(|e| UiError::new("UPDATE_FAILED", e.to_string()))?;
         let mut tls = TlsConnector::from(crate::proxy_ws::tls_config()).connect(name, tcp).await?;
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Oxigram/{}\r\nAccept: application/vnd.github+json, application/octet-stream, */*\r\nConnection: close\r\n\r\n",
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Pitergram/{}\r\nAccept: application/vnd.github+json, application/octet-stream, */*\r\nConnection: close\r\n\r\n",
             env!("CARGO_PKG_VERSION")
         );
         tls.write_all(request.as_bytes()).await?;
@@ -411,6 +411,14 @@ mod tests {
     }
 
     #[test]
+    fn pitergram_channel() {
+        assert_eq!(LATEST, "https://api.github.com/repos/Minalper/pitergram/releases/latest");
+        if cfg!(all(windows, target_arch = "x86_64")) {
+            assert_eq!(platform(), Some(("pitergram-windows-x64-", "-setup.exe")));
+        }
+    }
+
+    #[test]
     fn picks_the_installer_and_sums() {
         let raw = RawRelease {
             tag_name: "v0.3.1".into(),
@@ -418,12 +426,12 @@ mod tests {
             draft: false,
             prerelease: false,
             assets: vec![
-                RawAsset { name: "oxigram-windows-x86-0.3.1-setup.exe".into(), browser_download_url: "https://a/x86".into(), size: 1 },
-                RawAsset { name: "oxigram-windows-x64-0.3.1-setup.exe".into(), browser_download_url: "https://a/x64".into(), size: 2 },
+                RawAsset { name: "pitergram-windows-x86-0.3.1-setup.exe".into(), browser_download_url: "https://a/x86".into(), size: 1 },
+                RawAsset { name: "pitergram-windows-x64-0.3.1-setup.exe".into(), browser_download_url: "https://a/x64".into(), size: 2 },
                 RawAsset { name: "SHA256SUMS.txt".into(), browser_download_url: "https://a/sums".into(), size: 3 },
             ],
         };
-        let release = release_from(raw, Some(("oxigram-windows-x64-", "-setup.exe"))).unwrap();
+        let release = release_from(raw, Some(("pitergram-windows-x64-", "-setup.exe"))).unwrap();
         assert_eq!(release.version, "0.3.1");
         assert_eq!(release.asset.unwrap().url, "https://a/x64");
         assert_eq!(release.sums.as_deref(), Some("https://a/sums"));

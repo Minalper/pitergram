@@ -40,8 +40,8 @@ fn mute_label(mute: bool) -> String {
 
 fn tooltip(unread: i32) -> String {
     match unread {
-        n if n > 0 => format!("Oxigram — {}", tr!("{} unread", n)),
-        _ => "Oxigram".to_owned(),
+        n if n > 0 => format!("Pitergram — {}", tr!("{} unread", n)),
+        _ => "Pitergram".to_owned(),
     }
 }
 
@@ -59,7 +59,7 @@ impl Tray {
         let (w, h) = image.dimensions();
         let icon = Icon::from_rgba(image.into_raw(), w, h).ok()?;
         let label = notify::mute_all();
-        let open = MenuItem::with_id("open", tr!("Open Oxigram"), true, None);
+        let open = MenuItem::with_id("open", tr!("Open Pitergram"), true, None);
         let mute = MenuItem::with_id("mute", mute_label(label), true, None);
         let lock = MenuItem::with_id("lock", tr!("Lock"), true, None);
         let quit = MenuItem::with_id("quit", tr!("Quit"), true, None);
@@ -67,13 +67,13 @@ impl Tray {
         menu.append_items(&[&open, &mute, &lock, &PredefinedMenuItem::separator(), &quit]).ok()?;
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip("Oxigram")
+            .with_tooltip("Pitergram")
             .with_menu(Box::new(menu))
             // Left click opens the window; the menu is for the right button.
             .with_menu_on_left_click(false)
             .build()
             .ok()?;
-        Some(Self { icon, mute, label, tip: "Oxigram".into() })
+        Some(Self { icon, mute, label, tip: "Pitergram".into() })
     }
 
     /// Brings label and tooltip in line with the shared state.
@@ -321,7 +321,7 @@ mod tests {
     fn labels_follow_state() {
         assert_eq!(mute_label(false), "Turn Off All Notifications");
         assert_eq!(mute_label(true), "Turn On All Notifications");
-        assert_eq!(tooltip(0), "Oxigram");
+        assert_eq!(tooltip(0), "Pitergram");
         assert!(tooltip(3).contains('3'));
     }
 

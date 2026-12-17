@@ -1,5 +1,5 @@
-# Ukrainian translation of Oxigram.
-# To translate Oxigram: copy this file to translations/<lang>/LC_MESSAGES/,
+# Ukrainian translation of Pitergram.
+# To translate Pitergram: copy this file to translations/<lang>/LC_MESSAGES/,
 # translate each msgstr, set Language and Plural-Forms, open a pull request.
 msgid ""
 msgstr ""
@@ -235,8 +235,8 @@ msgstr "Користувач вас заблокував."
 msgid "This sign-in step is no longer valid. Start signing in again."
 msgstr "Цей крок входу вже неактуальний. Почніть вхід заново."
 
-msgid "Oxigram is already running with this account. Close the other window (and the tray icon)."
-msgstr "Oxigram уже запущено з цим обліковим записом. Закрийте інше вікно (і значок у треї)."
+msgid "Pitergram is already running with this account. Close the other window (and the tray icon)."
+msgstr "Pitergram уже запущено з цим обліковим записом. Закрийте інше вікно (і значок у треї)."
 
 msgid "You: "
 msgstr "Ви: "
@@ -274,14 +274,14 @@ msgstr "Код підтвердження"
 msgid "Cloud password"
 msgstr "Хмарний пароль"
 
-msgid "Oxigram is locked"
-msgstr "Oxigram заблоковано"
+msgid "Pitergram is locked"
+msgstr "Pitergram заблоковано"
 
 msgid "Connecting…"
 msgstr "Підключення…"
 
-msgid "Oxigram works only with your own keys. Get an api_id and api_hash at my.telegram.org → API development tools."
-msgstr "Oxigram працює лише з вашими ключами. Отримайте api_id та api_hash на my.telegram.org → API development tools."
+msgid "Pitergram works only with your own keys. Get an api_id and api_hash at my.telegram.org → API development tools."
+msgstr "Pitergram працює лише з вашими ключами. Отримайте api_id та api_hash на my.telegram.org → API development tools."
 
 msgid "32 characters"
 msgstr "32 символи"
@@ -370,8 +370,8 @@ msgstr "Увімк."
 msgid "Off"
 msgstr "Вимк."
 
-msgid "Oxigram data on this computer is encrypted. It can't be read without the code; when locked, Oxigram disconnects from Telegram."
-msgstr "Дані Oxigram на цьому комп'ютері зашифровано. Без коду їх не прочитати; під час блокування Oxigram відключається від Telegram."
+msgid "Pitergram data on this computer is encrypted. It can't be read without the code; when locked, Pitergram disconnects from Telegram."
+msgstr "Дані Pitergram на цьому комп'ютері зашифровано. Без коду їх не прочитати; під час блокування Pitergram відключається від Telegram."
 
 msgid "The passcode encrypts the session, API keys and chat cache on this computer (Argon2id and ChaCha20-Poly1305). The code is stored only by you: a forgotten code can't be recovered."
 msgstr "Код-пароль шифрує сесію, ключі API та кеш чатів на цьому комп'ютері (Argon2id і ChaCha20-Poly1305). Код зберігається лише у вас: забутий код не відновити."
@@ -411,6 +411,21 @@ msgstr "Вимкнути код-пароль"
 
 msgid "Log Out"
 msgstr "Вийти з акаунта"
+
+msgid "Accent colour"
+msgstr "Акцентний колір"
+
+msgid "Font"
+msgstr "Шрифт"
+
+msgid "Reset font"
+msgstr "Скинути шрифт"
+
+msgid "Animations"
+msgstr "Анімації"
+
+msgid "Smooth buttons, switches and chat selection."
+msgstr "Плавні переходи для кнопок, перемикачів та вибору чату."
 
 msgid "Text size"
 msgstr "Розмір тексту"
@@ -1327,8 +1342,8 @@ msgstr "Надсилання скасовано"
 msgid "The file is empty."
 msgstr "Файл порожній."
 
-msgid "The file is too big: Oxigram sends files up to 512 MB."
-msgstr "Файл завеликий: Oxigram надсилає файли до 512 МБ."
+msgid "The file is too big: Pitergram sends files up to 512 MB."
+msgstr "Файл завеликий: Pitergram надсилає файли до 512 МБ."
 
 msgid "Could not read the file. It may have been deleted or be in use by another program."
 msgstr "Не вдалося прочитати файл. Можливо, його видалено або він зайнятий іншою програмою."
@@ -1527,6 +1542,27 @@ msgstr[2] "{n} коментарів"
 
 msgid "Incoming call"
 msgstr "Вхідний виклик"
+
+msgid "Call"
+msgstr "Подзвонити"
+
+msgid "Answer"
+msgstr "Відповісти"
+
+msgid "Decline"
+msgstr "Відхилити"
+
+msgid "Hang up"
+msgstr "Завершити"
+
+msgid "Calling…"
+msgstr "Виклик…"
+
+msgid "Connected"
+msgstr "З’єднано"
+
+msgid "Call service unavailable"
+msgstr "Служба дзвінків недоступна"
 
 msgid "Answer it in the Telegram app: calls are not supported yet"
 msgstr "Відповісти можна в застосунку Telegram: виклики поки не підтримуються"
@@ -1783,8 +1819,8 @@ msgstr "Відкрийте пакет і встановіть його"
 msgid "Package downloaded: {}"
 msgstr "Пакет завантажено: {}"
 
-msgid "Drag Oxigram to Applications, then restart"
-msgstr "Перетягніть Oxigram у «Програми», потім перезапустіть"
+msgid "Drag Pitergram to Applications, then restart"
+msgstr "Перетягніть Pitergram у «Програми», потім перезапустіть"
 
 msgid "Image downloaded: {}"
 msgstr "Образ завантажено: {}"
@@ -1921,8 +1957,8 @@ msgstr "Системні сповіщення про нові повідомле
 msgid "Start with the system"
 msgstr "Запускати разом із системою"
 
-msgid "Oxigram starts when you sign in to the system and waits in the tray; the window does not open."
-msgstr "Oxigram стартує під час входу в систему і чекає в треї, вікно не відкривається."
+msgid "Pitergram starts when you sign in to the system and waits in the tray; the window does not open."
+msgstr "Pitergram стартує під час входу в систему і чекає в треї, вікно не відкривається."
 
 msgid "Light theme"
 msgstr "Світла тема"
@@ -1942,8 +1978,8 @@ msgstr "Дрібний"
 msgid "Large"
 msgstr "Великий"
 
-msgid "It cannot be recovered: the encrypted Oxigram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."
-msgstr "Його не можна відновити: зашифровані дані Oxigram на цьому комп'ютері буде видалено, і доведеться знову ввести ключі API та увійти. Обліковий запис і листування в Telegram не постраждають; цей вхід залишиться в списку активних сеансів, доки його не завершити з іншого пристрою."
+msgid "It cannot be recovered: the encrypted Pitergram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."
+msgstr "Його не можна відновити: зашифровані дані Pitergram на цьому комп'ютері буде видалено, і доведеться знову ввести ключі API та увійти. Обліковий запис і листування в Telegram не постраждають; цей вхід залишиться в списку активних сеансів, доки його не завершити з іншого пристрою."
 
 msgid "after {} min"
 msgstr "через {} хв"
@@ -2035,8 +2071,8 @@ msgstr "Вимкнути всі сповіщення"
 msgid "{} unread"
 msgstr "{} непрочитаних"
 
-msgid "Open Oxigram"
-msgstr "Відкрити Oxigram"
+msgid "Open Pitergram"
+msgstr "Відкрити Pitergram"
 
 msgid "Lock"
 msgstr "Заблокувати"

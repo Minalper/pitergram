@@ -1,4 +1,4 @@
-//! Oxigram with a native Slint window instead of a WebView.
+//! Pitergram with a native Slint window instead of a WebView.
 //!
 //! Threads: the Slint event loop owns the window and all view state (`App`,
 //! kept in a thread-local); a small tokio runtime runs `oxigram-core`. Work
@@ -66,13 +66,13 @@ slint::include_modules!();
 /// Same folders as the Tauri build (its bundle identifier), so both share the
 /// keys, the session and the cache. The lock in `oxigram-core` keeps them
 /// from running at the same time.
-const APP_ID: &str = "app.oxigram.desktop";
+const APP_ID: &str = "app.pitergram.desktop";
 const HISTORY_PAGE: usize = 50;
 const TITLE_EVERY: Duration = Duration::from_secs(3);
 /// Messages closer than this (seconds) from one sender form one run.
 const RUN_GAP: i64 = 300;
 /// Decoded avatars kept in memory; the files stay in the disk cache.
-const AVATAR_CACHE: usize = 160;
+const AVATAR_CACHE: usize = 80;
 /// The largest avatar drawn (the list's 48 px circle), in logical pixels.
 const AVATAR_PX: f32 = 48.0;
 /// Background paging stops here; scrolling further still loads more.
@@ -476,7 +476,7 @@ fn main() {
         with_app(|app| app.prune_typing());
     });
 
-    // "Oxigram — 31 МБ ОЗУ", measured like the Tauri build does.
+    // "Pitergram — 31 МБ ОЗУ", measured like the Tauri build does.
     let title_timer = slint::Timer::default();
     let weak = ui.as_weak();
     title_timer.start(slint::TimerMode::Repeated, TITLE_EVERY, move || {
@@ -485,7 +485,7 @@ fn main() {
             let unread: i32 = with_app(|app| app.unread_total()).unwrap_or(0);
             let count = if unread > 0 { format!(" ({unread})") } else { String::new() };
             ui.set_window_title(
-                format!("Oxigram{count} — {}", tr!("{} MB of RAM", info.bytes / (1024 * 1024))).into(),
+                format!("Pitergram{count} — {}", tr!("{} MB of RAM", info.bytes / (1024 * 1024))).into(),
             );
         }
         if ui.get_stage() == "ready" {
@@ -578,6 +578,8 @@ fn forget_view() {
         if let Some(ui) = app.ui.upgrade() {
             app.search.reset(&ui);
             ui.set_pinned_text(SharedString::new());
+            ui.set_voice_id(SharedString::new());
+            ui.set_voice_status(SharedString::new());
             ui.set_chat_open(false);
             ui.set_settings_open(false);
             ui.set_drawer_open(false);
@@ -702,6 +704,22 @@ fn show_state(result: Result<UiState, UiError>) {
 // ---- Dialog list ---------------------------------------------------------
 
 fn wire_main(ui: &AppWindow) {
+    #[cfg(windows)]
+    {
+        ui.on_voice_dial(|| {
+            if let Some(user) = with_app(|app| app.chat).flatten() {
+                run(oxigram_core::calls::dial(tg(), user), |result| {
+                    if let Err(e) = result { menus::toast(format::error(&e)); }
+                });
+            }
+        });
+        ui.on_voice_action(|id, answer| {
+            if let Ok(id) = id.parse::<i64>() {
+                let sent = if answer { tg().ui.answer_call(id) } else { tg().ui.end_call(id) };
+                if !sent { menus::toast(tr!("Call service unavailable")); }
+            }
+        });
+    }
     ui.on_open_chat(|index| {
         let peer = with_app(|app| app.shown.get(index as usize).copied()).flatten();
         if let Some(peer) = peer {
@@ -1048,6 +1066,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
             ui.set_chat_title(tr!("Comments").into());
             ui.set_chat_initial(format::initial(&tr!("Comments")).into());
             ui.set_chat_saved(false);
+            ui.set_voice_available(false);
             ui.set_chat_color(format::avatar_color(discussion_peer));
             ui.set_chat_has_photo(false);
             ui.set_chat_subtitle(SharedString::new());
@@ -1174,6 +1193,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             ui.set_chat_initial(format::initial(&title).into());
             ui.set_chat_title(title.into());
             ui.set_chat_saved(saved);
+            ui.set_voice_available(cfg!(windows) && peer > 0 && peer != app.me_id && app.chat_kind() == "user");
             ui.set_chat_color(format::avatar_color(peer));
             app.show_chat_photo(&ui);
             app.show_subtitle(&ui, None);
@@ -1642,7 +1662,7 @@ impl App {
             .find(|p| !pictures::has_picture(p) && !audio::is_track(p) && !files::is_file(p))
             .and_then(|p| format::kind_label(&p.kind))
             .unwrap_or_default();
-        // What Oxigram cannot draw (paid posts, stories, giveaways…): say so,
+        // What Pitergram cannot draw (paid posts, stories, giveaways…): say so,
         // and offer the post in Telegram instead of an empty bubble.
         let foreign = format::is_foreign(&m.kind);
         let media_link = if foreign { format::post_link(m.peer_id, m.id).unwrap_or_default() } else { String::new() };
@@ -1841,6 +1861,24 @@ impl App {
         let mut reconnected = false;
         for event in events {
             match event {
+                #[cfg(windows)]
+                UiEvent::Voice { id, user, status, incoming, failure } => {
+                    if let Some(ui) = self.ui.upgrade() {
+                        ui.set_voice_incoming(incoming);
+                        if id == 0 {
+                            ui.set_voice_id(SharedString::new());
+                            ui.set_voice_status(SharedString::new());
+                            if failure {
+                                let _ = slint::invoke_from_event_loop(move || menus::toast(status));
+                            }
+                        } else {
+                            let name = self.dialog(user).map(format::dialog_title)
+                                .filter(|s| !s.is_empty()).unwrap_or_else(|| user.to_string());
+                            ui.set_voice_id(id.to_string().into());
+                            ui.set_voice_status(format!("{status} · {name}").into());
+                        }
+                    }
+                }
                 UiEvent::Typing { peer_id, user_id, action } => {
                     if user_id != self.me_id {
                         self.typing.update(peer_id, user_id, action, std::time::Instant::now());

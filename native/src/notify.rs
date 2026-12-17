@@ -87,7 +87,7 @@ fn present(title: &str, body: &str, avatar: Option<&std::path::Path>) {
     #[cfg(not(windows))]
     {
         let mut n = notify_rust::Notification::new();
-        n.appname("Oxigram").summary(title).body(body);
+        n.appname("Pitergram").summary(title).body(body);
         // Linux shows a file path as the notification's icon.
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Some(path) = avatar {
@@ -109,7 +109,7 @@ pub fn install(ui: &oxigram_core::updates::UiSink, mute_all: bool) {
 
 /// Same as APP_ID in main.rs and the installer's shortcut.
 #[cfg(windows)]
-const APP_USER_MODEL_ID: &str = "app.oxigram.desktop";
+const APP_USER_MODEL_ID: &str = "app.pitergram.desktop";
 
 /// Windows shows a toast under the name and icon registered for its
 /// AppUserModelID (HKCU, Software/Classes/AppUserModelId/<id>: DisplayName
@@ -132,9 +132,9 @@ mod win_identity {
         text.encode_utf16().chain(Some(0)).flat_map(|u| u.to_le_bytes()).collect()
     }
 
-    /// LOCALAPPDATA/Oxigram/toast-icon.png, rewritten when it differs.
+    /// LOCALAPPDATA/Pitergram/toast-icon.png, rewritten when it differs.
     fn icon_file() -> Option<std::path::PathBuf> {
-        let dir = dirs::data_local_dir()?.join("Oxigram");
+        let dir = dirs::data_local_dir()?.join("Pitergram");
         let path = dir.join("toast-icon.png");
         if std::fs::read(&path).ok().as_deref() != Some(ICON) {
             std::fs::create_dir_all(&dir).ok()?;
@@ -163,7 +163,7 @@ mod win_identity {
             {
                 return;
             }
-            let _ = RegSetValueExW(key, w!("DisplayName"), None, REG_SZ, Some(&wide("Oxigram")));
+            let _ = RegSetValueExW(key, w!("DisplayName"), None, REG_SZ, Some(&wide("Pitergram")));
             if let Some(icon) = icon_file() {
                 let _ = RegSetValueExW(key, w!("IconUri"), None, REG_SZ, Some(&wide(&icon.to_string_lossy())));
             }
