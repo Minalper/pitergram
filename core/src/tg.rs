@@ -24,6 +24,9 @@ use crate::vault;
 use crate::store::{self, Db, session::SqliteSession};
 use crate::updates::{self, UiSink};
 
+#[path = "space.rs"]
+pub mod space;
+
 const DB_FILE: &str = "oxigram.db";
 const LOCK_FILE: &str = "oxigram.lock";
 /// Thumbnails and avatars are small; a few at a time keeps scrolling smooth
@@ -123,6 +126,7 @@ pub struct Telegram {
     locked: std::sync::atomic::AtomicBool,
     /// Wrong passcodes in a row, and when the last one was entered.
     failures: std::sync::Mutex<(u32, Option<std::time::Instant>)>,
+    space: std::sync::Mutex<space::Session>,
 }
 
 const KEYS_SEALED: &str = "keys.enc";
@@ -143,7 +147,7 @@ const DB_SEALED: &str = "oxigram.db.enc";
 
 impl Telegram {
     pub fn new(config_dir: PathBuf, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
-        let passcode = vault::load(&config_dir).is_some();
+        let passcode = vault::path(&config_dir).try_exists().unwrap_or(true);
         // With a passcode the keys are sealed and read only after unlocking.
         let keys = if passcode { None } else { config::load_keys(&config_dir) };
         if passcode {
@@ -156,6 +160,7 @@ impl Telegram {
             key: std::sync::Mutex::new(None),
             locked: std::sync::atomic::AtomicBool::new(passcode),
             failures: std::sync::Mutex::new((0, None)),
+            space: Default::default(),
             config_dir,
             data_dir,
             inner: Mutex::new(Inner {
@@ -567,6 +572,10 @@ impl Telegram {
 
     /// Drops the connection and erases everything tied to the account.
     async fn forget_account(&self, inner: &mut Inner) -> Result<(), UiError> {
+        if self.is_locked() {
+            return Err(UiError::new("LOCKED", "Enter the main passcode first"));
+        }
+        self.space_purge()?;
         let session = match self.disconnect(inner).await {
             Some(session) => session,
             None => Arc::new(self.open_session()?.1),
@@ -670,8 +679,12 @@ impl Telegram {
     /// Enters the passcode. Wrong ones in a row make the next try wait.
     /// Then `state` connects.
     pub async fn unlock(&self, passcode: &str) -> Result<(), UiError> {
+        let mut inner = self.inner.lock().await;
+        let epoch = self.space_reset();
         let Some(file) = vault::load(&self.config_dir) else {
-            self.locked.store(false, std::sync::atomic::Ordering::SeqCst);
+            if self.is_locked() || self.key().is_some() || vault::path(&self.config_dir).try_exists()? {
+                return Err(vault_error(vault::VaultError::Damaged));
+            }
             return Ok(());
         };
         if let Ok(failures) = self.failures.lock()
@@ -685,8 +698,8 @@ impl Telegram {
                 return Err(err);
             }
         }
-        let passcode = passcode.to_owned();
-        let result = tokio::task::spawn_blocking(move || vault::unlock(&file, &passcode))
+        let attempt = passcode.to_owned();
+        let result = tokio::task::spawn_blocking(move || vault::unlock(&file, &attempt))
             .await
             .map_err(UiError::internal)?;
         let key = match result {
@@ -695,7 +708,10 @@ impl Telegram {
                 if err == vault::VaultError::WrongPasscode
                     && let Ok(mut failures) = self.failures.lock()
                 {
-                    *failures = (failures.0 + 1, Some(std::time::Instant::now()));
+                    *failures = (failures.0.saturating_add(1), Some(std::time::Instant::now()));
+                    if self.is_locked() {
+                        self.space_attempt(epoch, passcode);
+                    }
                 }
                 return Err(vault_error(err));
             }
@@ -718,7 +734,6 @@ impl Telegram {
             *slot = Some(key);
         }
         self.locked.store(false, std::sync::atomic::Ordering::SeqCst);
-        let mut inner = self.inner.lock().await;
         inner.keys = keys;
         Ok(())
     }
@@ -726,10 +741,11 @@ impl Telegram {
     /// Locks: seals the database, drops the connection, the keys and the
     /// key, and removes downloaded media.
     pub async fn lock(&self) -> Result<UiState, UiError> {
-        if !self.passcode_on() {
-            return self.state().await;
-        }
         let mut inner = self.inner.lock().await;
+        self.space_close();
+        if !self.passcode_on() && self.key().is_none() {
+            return self.current(&mut inner).await;
+        }
         self.disconnect(&mut inner).await;
         inner.keys = None;
         self.set_key(None);
@@ -742,6 +758,8 @@ impl Telegram {
     /// Turns the passcode on: seals the database and the API keys, then
     /// removes their readable files and the downloaded media.
     pub async fn enable_passcode(&self, passcode: &str) -> Result<(), UiError> {
+        let mut inner = self.inner.lock().await;
+        if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
         if self.passcode_on() {
             return Err(UiError::new("PASSCODE_SET", "a passcode is already set"));
         }
@@ -753,7 +771,7 @@ impl Telegram {
             .await
             .map_err(UiError::internal)?
             .map_err(vault_error)?;
-        let mut inner = self.inner.lock().await;
+        self.space_before_passcode()?;
         self.disconnect(&mut inner).await;
         let key = Arc::new(key);
         if let Some(keys) = &inner.keys {
@@ -788,8 +806,10 @@ impl Telegram {
 
     /// Turns the passcode off: the database and the keys become plain files again.
     pub async fn disable_passcode(&self, passcode: &str) -> Result<(), UiError> {
-        let key = self.verify(passcode).await?;
         let mut inner = self.inner.lock().await;
+        if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
+        let key = self.verify(passcode).await?;
+        self.space_before_passcode()?;
         self.disconnect(&mut inner).await;
         let key = Arc::new(key);
         if let Some(image) = vault::read_sealed(&self.data_dir.join(DB_SEALED), &key).map_err(vault_error)? {
@@ -811,6 +831,8 @@ impl Telegram {
 
     /// A new passcode: everything is sealed again with the new key.
     pub async fn change_passcode(&self, old: &str, new: &str) -> Result<(), UiError> {
+        let mut inner = self.inner.lock().await;
+        if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
         if !vault::valid_passcode(new) {
             return Err(UiError::new("PASSCODE_SHORT", "at least 4 characters"));
         }
@@ -820,7 +842,7 @@ impl Telegram {
             .await
             .map_err(UiError::internal)?
             .map_err(vault_error)?;
-        let mut inner = self.inner.lock().await;
+        self.space_before_passcode()?;
         self.disconnect(&mut inner).await;
         let keys_path = self.config_dir.join(KEYS_SEALED);
         let keys = vault::read_sealed(&keys_path, &old_key).map_err(vault_error)?;
@@ -858,6 +880,7 @@ impl Telegram {
     /// Telegram's active sessions until ended from another device).
     pub async fn forget_passcode(&self) -> Result<UiState, UiError> {
         let mut inner = self.inner.lock().await;
+        self.space_purge()?;
         self.set_key(None);
         vault::set_media_key(None);
         self.disconnect(&mut inner).await;
@@ -969,6 +992,197 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn space_local() {
+        use crate::space::Chat;
+        let dir = std::env::temp_dir().join(format!("oxi-space-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tg = Telegram::new(dir.clone(), dir.clone(), dir.join("cache"));
+        assert_eq!(tg.space_read(7).await.unwrap_err().code, "NOT_AUTHORIZED");
+        {
+            let mut inner = tg.inner.lock().await;
+            inner.keys = ApiKeys::parse(1, "0123456789abcdef0123456789abcdef");
+            tg.connect(&mut inner).unwrap().me = Some(Me {
+                id: 7, name: String::new(), username: None, phone: None, photo_id: None,
+            });
+        }
+        assert_eq!(tg.space_read(8).await.unwrap_err().code, "NOT_AUTHORIZED");
+        let mut s = tg.space_read(7).await.unwrap();
+        assert!(s.chats.is_empty());
+        s.chats.push(Chat { peer: 3, title: "private-title".into(), ..Default::default() });
+        tg.space_write(s.clone()).await.unwrap();
+        assert_eq!(tg.space_write(s).await.unwrap_err().code, "SPACE_STALE");
+        assert_eq!(tg.space_read(7).await.unwrap().chats[0].title, "private-title");
+        assert_eq!(tg.space_code(7, "5678").await.unwrap_err().code, "PASSCODE_NONE");
+        assert_eq!(tg.enable_passcode("1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        let mut s = tg.space_read(7).await.unwrap();
+        s.chats.clear();
+        tg.space_write(s).await.unwrap();
+        tg.enable_passcode("1234").await.unwrap();
+        {
+            let mut inner = tg.inner.lock().await;
+            tg.connect(&mut inner).unwrap().me = Some(Me {
+                id: 7, name: String::new(), username: None, phone: None, photo_id: None,
+            });
+        }
+        let mut s = tg.space_read(7).await.unwrap();
+        s.chats.push(Chat {
+            peer: 3, title: "private-title".into(),
+            lines: vec![crate::space::Line { id: 42, ..Default::default() }], ..Default::default()
+        });
+        s.chats.push(Chat { peer: 5, ..Default::default() });
+        tg.space_write(s).await.unwrap();
+        assert!(!tg.space_has_code());
+        assert_eq!(tg.space_read(7).await.unwrap().chats[0].title, "private-title");
+        assert_eq!(tg.space_code(7,"1234").await.unwrap_err().code,"SPACE_SAME");
+        tg.space_code(7,"second-secret").await.unwrap();
+        assert!(tg.space_has_code());
+        let bytes = std::fs::read(dir.join("space.v1")).unwrap();
+        for secret in ["private-title", "second-secret", "\"owner\":7"] {
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+        }
+        assert_eq!(tg.disable_passcode("1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        assert_eq!(tg.change_passcode("1234","5678").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        tg.lock().await.unwrap();
+        drop(tg);
+        let tg = Telegram::new(dir.clone(), dir.clone(), dir.join("cache"));
+        assert!(tg.space_unlock("second-secret").await.is_err());
+        for code in ["bad1", "bad2"] {
+            assert_eq!(tg.unlock(code).await.unwrap_err().code, "PASSCODE_WRONG");
+            assert!(tg.space_unlock("second-secret").await.is_err());
+        }
+        assert_eq!(tg.unlock("second-secret").await.unwrap_err().code, "PASSCODE_WRONG");
+        let mut s = tg.space_unlock("second-secret").await.unwrap();
+        // A valid second code must not erase previous wrong main-code guesses.
+        assert_eq!(tg.failures.lock().unwrap().0, 2);
+        assert!(tg.is_locked() && tg.key().is_none() && tg.inner.lock().await.keys.is_none());
+        assert!(tg.handles().await.is_err());
+        assert!(tg.clear_keys().await.is_err());
+        assert!(tg.space_code(7, "").await.is_err());
+        assert!(tg.space_read(8).await.is_err());
+        let mut forged = s.clone();
+        forged.chats[0].peer = 19;
+        assert_eq!(tg.space_write(forged).await.unwrap_err().code, "NOT_AUTHORIZED");
+        assert_eq!(s.chats.pop().unwrap().peer, 5);
+        s.chats[0].paused = true;
+        s.chats[0].hidden.push(42);
+        s.chats[0].lines.clear();
+        tg.space_write(s.clone()).await.unwrap();
+        assert_eq!(tg.space_write(s).await.unwrap_err().code, "SPACE_STALE");
+        let s = tg.space_read(7).await.unwrap();
+        assert!(s.chats[0].paused);
+        assert_eq!(s.chats[0].hidden, [42]);
+        assert!(s.chats[0].lines.is_empty());
+        tg.space_close();
+        assert!(tg.space_read(7).await.is_err());
+        assert!(tg.space_write(s).await.is_err());
+        *tg.failures.lock().unwrap() = (0, None);
+        for _ in 0..3 {
+            assert_eq!(tg.unlock("bad").await.unwrap_err().code, "PASSCODE_WRONG");
+            assert!(tg.space_unlock("bad").await.is_err());
+        }
+        assert_eq!(tg.unlock("second-secret").await.unwrap_err().code, "PASSCODE_WAIT");
+        assert!(tg.space_unlock("second-secret").await.is_err());
+        *tg.failures.lock().unwrap() = (0, None);
+        tg.unlock("1234").await.unwrap();
+        {
+            let mut inner = tg.inner.lock().await;
+            tg.connect(&mut inner).unwrap().me = Some(Me {
+                id: 7, name: String::new(), username: None, phone: None, photo_id: None,
+            });
+        }
+        let path = dir.join("space.v1");
+        let original = std::fs::read(&path).unwrap();
+        let view = tg.space_read(7).await.unwrap();
+        assert_eq!(view.chats.len(), 1);
+        // Bypass local_edit with only the secondary credential and the public header.
+        let end = original.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let slots: serde_json::Value = serde_json::from_slice(&original[..end]).unwrap();
+        let (file, wrapped): (vault::VaultFile, Vec<u8>) = serde_json::from_value(slots["secondary"].clone()).unwrap();
+        let ctx = format!("oxigram-space-v1:second:{}:0:", vault::load(&dir).unwrap().salt);
+        let key = vault::unlock(&file, "second-secret").unwrap().unwrap_key(&wrapped, ctx.as_bytes()).unwrap();
+        let mut forged = original[..end].to_vec();
+        let mut raw = vault::open(&key, &original[end..]).unwrap();
+        let mut body: serde_json::Value = serde_json::from_slice(&raw[end..]).unwrap();
+        body[1]["chats"][0]["peer"] = 19.into();
+        raw.truncate(end);
+        serde_json::to_writer(&mut raw, &body).unwrap();
+        forged.extend(vault::seal(&key, &raw));
+        std::fs::write(&path, forged).unwrap();
+        assert_eq!(tg.space_read(7).await.unwrap_err().code, "SPACE_DAMAGED");
+        assert_eq!(tg.space_write(view).await.unwrap_err().code, "SPACE_DAMAGED");
+        let mut bad = original.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bad).unwrap();
+        assert_eq!(tg.space_code(7, "").await.unwrap_err().code, "SPACE_DAMAGED");
+        assert_eq!(std::fs::read(&path).unwrap(), bad);
+        std::fs::write(&path, &original).unwrap();
+        let mut synced = tg.space_read(7).await.unwrap();
+        assert_eq!(synced.chats[0].hidden, [42]);
+        synced.chats[0].title = "refreshed".into();
+        tg.space_write(synced).await.unwrap();
+        assert_eq!(tg.space_read(7).await.unwrap().chats[0].title, "refreshed");
+        let synced_bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, original).unwrap();
+        assert_eq!(tg.space_read(7).await.unwrap_err().code, "SPACE_DAMAGED");
+        std::fs::write(&path, &synced_bytes).unwrap();
+        let original = synced_bytes;
+        let grant_path = dir.join("space-grant.v1");
+        let old_grant = std::fs::read(&grant_path).unwrap();
+        let mut forged = ring::digest::Context::new(&ring::digest::SHA256);
+        forged.update(&original[..=original.iter().position(|b| *b == b'\n').unwrap()]);
+        forged.update(&old_grant);
+        let forged = forged.finish();
+        tg.space_code(7, "replacement").await.unwrap();
+        let rotated = std::fs::read(&path).unwrap();
+        let current_grant = std::fs::read(&grant_path).unwrap();
+        std::fs::write(&path, original).unwrap();
+        assert_eq!(tg.space_read(7).await.unwrap_err().code, "SPACE_DAMAGED");
+        std::fs::write(&grant_path, old_grant).unwrap();
+        assert_eq!(tg.space_read(7).await.err().map(|e|e.code).as_deref(), Some("SPACE_DAMAGED"));
+        {
+            let db = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
+            let current: Vec<u8> = db.query_row("SELECT digest FROM space_anchor WHERE id=1", [], |r| r.get(0)).unwrap();
+            let mut edited = current.clone();
+            edited[..32].copy_from_slice(forged.as_ref());
+            db.execute("UPDATE space_anchor SET digest=?1 WHERE id=1", [edited]).unwrap();
+            assert_eq!(tg.space_read(7).await.err().map(|e|e.code).as_deref(), Some("SPACE_DAMAGED"));
+            db.execute("UPDATE space_anchor SET digest=?1 WHERE id=1", [current]).unwrap();
+        }
+        tg.lock().await.unwrap();
+        assert_eq!(tg.unlock("second-secret").await.unwrap_err().code, "PASSCODE_WRONG");
+        assert_eq!(tg.space_unlock("second-secret").await.unwrap_err().code, "SPACE_DAMAGED");
+        tg.unlock("1234").await.unwrap();
+        {
+            let mut inner = tg.inner.lock().await;
+            tg.connect(&mut inner).unwrap().me = Some(Me {
+                id: 7, name: String::new(), username: None, phone: None, photo_id: None,
+            });
+        }
+        std::fs::write(&grant_path, current_grant).unwrap();
+        std::fs::write(&path, &rotated).unwrap();
+        tg.space_code(7, "").await.unwrap();
+        assert!(!tg.space_has_code());
+        assert!(tg.space_read(7).await.unwrap().chats[0].paused);
+        let first_header = bytes.split(|b| *b == b'\n').next().unwrap();
+        let header: serde_json::Value = serde_json::from_slice(first_header).unwrap();
+        let current = std::fs::read(&path).unwrap();
+        std::fs::write(&path, rotated).unwrap();
+        assert_eq!(tg.space_read(7).await.unwrap_err().code, "SPACE_DAMAGED");
+        std::fs::write(&path, &current).unwrap();
+        let wrapped: Vec<u8> = serde_json::from_value(header["primary"].clone()).unwrap();
+        let ctx = format!("oxigram-space-v1:main:{}:7:", vault::load(&dir).unwrap().salt);
+        let old = tg.key().unwrap().unwrap_key(&wrapped, ctx.as_bytes()).unwrap();
+        let cipher = |data: Vec<u8>| data.splitn(2, |b| *b == b'\n').nth(1).unwrap().to_vec();
+        assert!(vault::open(&old, &cipher(bytes)).is_some());
+        assert!(vault::open(&old, &cipher(current)).is_none());
+        tg.forget_passcode().await.unwrap();
+        assert!(!dir.join("space.v1").exists());
+
+        drop(tg);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The passcode seals and opens fields in the database file in place.
     #[tokio::test(flavor = "multi_thread")]
     async fn passcode_seals_and_restores_the_data() {
@@ -1057,10 +1271,14 @@ mod tests {
         }
 
         let telegram = Telegram::new(config_dir.clone(), data_dir.clone(), cache_dir.clone());
+        std::fs::write(data_dir.join("space.v1"), b"snapshot").unwrap();
+        std::fs::write(data_dir.join("space.tmp"), b"staged").unwrap();
         {
             let mut inner = telegram.inner.lock().await;
             telegram.forget_account(&mut inner).await.unwrap();
         }
+        assert!(!data_dir.join("space.v1").exists());
+        assert!(!data_dir.join("space.tmp").exists());
         telegram.drop_passcode().unwrap();
         let (db, _) = telegram.open_session().unwrap();
         {

@@ -65,7 +65,17 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
     ui.set_schedule_rows(ModelRc::new(VecModel::from(vec![crate::ScheduledRow {
         preview: "Private".into(), ..Default::default()
     }])));
+    ui.set_space_open(true);
+    ui.set_space_selected(0);
+    ui.set_space_dates(ModelRc::new(VecModel::from(vec![slint::SharedString::from("12:43")])));
+    ui.set_space_lines(ModelRc::new(VecModel::from(vec![crate::SpaceLine {
+        text: "Private".into(), ..Default::default()
+    }])));
     crate::clear_account_modals(&ui);
+    assert!(!ui.get_space_open());
+    assert_eq!(ui.get_space_selected(), -1);
+    assert_eq!(slint::Model::row_count(&ui.get_space_dates()), 0);
+    assert_eq!(slint::Model::row_count(&ui.get_space_lines()), 0);
     ui.set_stage("locked".into());
     assert!(!ui.get_proxy_open() && !ui.get_proxy_busy());
     assert!(ui.get_proxy_host().is_empty() && ui.get_proxy_user().is_empty());
@@ -263,6 +273,48 @@ fn layout_shot() {
     ui.set_stage("locked".into());
     assert_eq!(ui.get_folder_rail_width(), 0.0);
     ui.set_folder_tabs(Default::default());
+    ui.set_space_selected(0);
+    ui.set_space_dates(ModelRc::new(VecModel::from(vec![slint::SharedString::from("12:43"), "11:25".into()])));
+    ui.set_space_chats(ModelRc::new(VecModel::from(vec![crate::SpaceChat {
+        title: "Проект".into(), preview: "Планы на неделю".into(), paused: true,
+        initial: "П".into(), tint: crate::format::avatar_color(1),
+    }, crate::SpaceChat {
+        title: "Алексей".into(), preview: "До встречи!".into(), paused: false,
+        initial: "А".into(), tint: crate::format::avatar_color(2),
+    }])));
+    ui.set_space_lines(ModelRc::new(VecModel::from(vec![crate::SpaceLine {
+        sender: "Наташа".into(), text: "Планы на неделю".into(), date: "12:43".into(), outgoing: false,
+    }, crate::SpaceLine {
+        sender: "Вы".into(), text: "Что обсудим на встрече?".into(), date: "12:42".into(), outgoing: true,
+    }])));
+    crate::i18n::set_language("ru");
+    ui.set_space_secondary(true);
+    ui.set_space_has_code(true);
+    ui.set_space_open(true);
+    let action = Rc::new(std::cell::RefCell::new(String::new()));
+    let result = action.clone();
+    ui.on_space_action(move |a,i| *result.borrow_mut() = if a == "select" { format!("select:{i}") } else { a.to_string() });
+    window.set_size(slint::PhysicalSize::new(640,480));
+    save(&window, 640, 480, &dir.join("shot-space-locked.png"));
+    let position = slint::LogicalPosition::new(76.0, 148.0);
+    let button = slint::platform::PointerEventButton::Left;
+    window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+    assert_eq!(&*action.borrow(), "select:1");
+    window.set_size(slint::PhysicalSize::new(1100,800));
+    save(&window, 1100, 800, &dir.join("shot-space-desktop.png"));
+    window.set_size(slint::PhysicalSize::new(640,480));
+    save(&window, 640, 480, &dir.join("shot-space-locked.png"));
+    let position = slint::LogicalPosition::new(560.0, 30.0);
+    let button = slint::platform::PointerEventButton::Left;
+    window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+    assert_eq!(&*action.borrow(), "close");
+    ui.set_space_secondary(false);
+    ui.set_stage("ready".into());
+    save(&window, 640, 480, &dir.join("shot-space-settings.png"));
+    ui.set_space_open(false);
+    crate::i18n::set_language("en");
     ui.set_stage("ready".into());
     window.set_size(slint::PhysicalSize::new(1100,800));
     let feed: Vec<crate::MessageItem> = (1..=18).map(|id| {

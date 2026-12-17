@@ -47,6 +47,7 @@ mod settings;
 mod signin;
 mod single;
 mod stories;
+mod space;
 mod tray;
 mod typing;
 mod update;
@@ -419,7 +420,7 @@ fn main() {
     ui.set_account_slot(slot);
     ui.on_switch_account(move |next| {
         let Some(window) = crate::ui() else { return };
-        if next == slot || !window.get_accounts_open() || (window.get_busy() && window.get_stage() != "loading") {
+        if next == slot || window.get_space_open() || !window.get_accounts_open() || (window.get_busy() && window.get_stage() != "loading") {
             return;
         }
         if window.get_sending_active() || window.get_note_sending() || !window.get_note_state().is_empty()
@@ -459,6 +460,7 @@ fn main() {
     settings::wire(&ui);
     update::wire(&ui);
     passcode::wire(&ui);
+    space::wire(&ui);
     phone::wire(&ui);
     signin::wire(&ui);
     messages::wire(&ui);
@@ -622,6 +624,7 @@ pub(crate) fn relabel() {
 }
 
 fn clear_account_modals(ui: &AppWindow) {
+    space::clear(ui);
     scheduled::clear(ui);
     proxy::clear(ui);
     ui.set_accounts_open(false);
@@ -796,6 +799,7 @@ fn show_state(result: Result<UiState, UiError>) {
                 tg().ui.attach(Box::new(WindowSink));
                 load_dialogs();
                 folders::start(me.id);
+                space::start(me.id);
             }
             "ready"
         }
@@ -804,6 +808,7 @@ fn show_state(result: Result<UiState, UiError>) {
         signin::left_qr();
     }
     if ui.get_stage() != stage {
+        if stage != "ready" { space::clear(&ui); }
         ui.set_accounts_open(false);
     }
     ui.set_stage(stage.into());
@@ -1252,7 +1257,7 @@ pub(crate) fn navigate_chat_soon(forward: bool) {
 
 fn navigate_chat(forward: bool) {
     if let Some(ui) = ui() {
-        if ui.get_stage() != "ready" || ui.get_schedule_open() {
+        if ui.get_stage() != "ready" || ui.get_schedule_open() || ui.get_space_open() {
             return;
         }
         if ui.get_viewer_open() {
@@ -1956,6 +1961,7 @@ impl App {
     }
 
     fn set_messages_at(&mut self, rows: Vec<MessageRow>, jump_after: Option<i32>) {
+        space::changed(self.chat);
         self.messages = rows;
         self.refresh_keyboard();
         let items: Vec<MessageItem> = (0..self.messages.len()).map(|i| self.item(i)).collect();
@@ -1993,6 +1999,7 @@ impl App {
 
     /// A message sent from here or arriving live in the open chat.
     fn add_message(&mut self, row: MessageRow) {
+        space::changed(Some(row.peer_id));
         if self.chat != Some(row.peer_id) {
             return;
         }
@@ -2092,6 +2099,7 @@ impl App {
                     }
                 }
                 UiEvent::Message { message, peer, mentioned } => {
+                    space::changed(Some(message.peer_id));
                     self.last_sync = std::time::Instant::now();
                     if let Some(sender) = message.sender_id {
                         self.typing.remove(message.peer_id, sender);
@@ -2149,6 +2157,7 @@ impl App {
                     }
                 }
                 UiEvent::Edited { message } => {
+                    space::changed(Some(message.peer_id));
                     if let Some(dialog) = self
                         .dialogs
                         .iter_mut()
@@ -2163,6 +2172,7 @@ impl App {
                     }
                 }
                 UiEvent::Deleted { peer_id, ids } => {
+                    space::changed(peer_id);
                     let here = peer_id.is_none_or(|peer| self.chat == Some(peer));
                     if here {
                         self.remove_ids(&ids);

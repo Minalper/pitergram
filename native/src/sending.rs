@@ -429,6 +429,7 @@ fn percent_decode(text: &str) -> String {
 
 /// winit's `DroppedFile`, one event per file.
 pub fn dropped(path: PathBuf) {
+    if ui().is_none_or(|w| w.get_space_open() || w.get_stage() != "ready") {return;}
     let first = st(|s| {
         s.dropped.push(path);
         s.dropped.len() == 1

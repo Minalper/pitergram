@@ -24,6 +24,7 @@ pub mod service;
 pub mod store;
 pub mod stories;
 pub mod tg;
+pub use tg::space;
 pub mod timing;
 pub mod update;
 pub mod updates;

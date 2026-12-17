@@ -34,12 +34,21 @@ pub fn auto_lock_label(minutes: u32) -> String {
 
 pub fn wire(window: &AppWindow) {
     window.on_unlock(|passcode| {
-        if let Some(ui) = ui() {
-            ui.set_busy(true);
-            ui.set_error(SharedString::new());
-        }
-        run(async move { tg().unlock(&passcode).await }, |result| match result {
-            Ok(()) => login_step(async { tg().state().await }),
+        let Some(w) = ui() else { return };
+        if w.get_busy() || w.get_stage() != "locked" || w.get_space_open() || !tg().is_locked() {return;}
+        w.set_busy(true);
+        w.set_error(SharedString::new());
+        run(async move {
+            match tg().unlock(&passcode).await {
+                Ok(()) => Ok(None),
+                Err(err) if err.code == "PASSCODE_WRONG" && tg().space_has_code() => {
+                    tg().space_unlock(&passcode).await.map(Some).map_err(|_|err)
+                }
+                Err(err) => Err(err),
+            }
+        }, |result| match result {
+            Ok(Some(view)) => crate::space::secondary(view),
+            Ok(None) => login_step(async { tg().state().await }),
             Err(err) => {
                 if let Some(ui) = ui() {
                     ui.set_busy(false);
@@ -49,6 +58,7 @@ pub fn wire(window: &AppWindow) {
         });
     });
     window.on_forgot_passcode(|| {
+        if ui().is_none_or(|w|w.get_busy() || w.get_space_open() || w.get_stage() != "locked") {return;}
         crate::menus::confirm(
             &tr!("Forgot the passcode?"),
             &tr!("It cannot be recovered: the encrypted Pitergram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."),
@@ -138,6 +148,7 @@ fn done(result: Result<(), oxigram_core::error::UiError>, ok: &str) {
 
 fn unlock_error(err: &oxigram_core::error::UiError) -> String {
     match err.code.as_str() {
+        "SPACE_RESET_REQUIRED" => tr!("Remove the second code and all local copies in Hidden potato first."),
         "PASSCODE_WRONG" => tr!("Wrong passcode"),
         "PASSCODE_WAIT" => tr!(
             "Too many wrong attempts. Wait {} s",
@@ -153,6 +164,10 @@ fn unlock_error(err: &oxigram_core::error::UiError) -> String {
 /// nothing to lock, and the tray must not drop the user into the settings:
 /// it says so and stays where it is.
 pub fn lock_now() {
+    if let Some(w)=ui().filter(|w|w.get_space_open() && w.get_space_secondary()) {
+        crate::space::close(&w);
+        return;
+    }
     if !tg().passcode_on() {
         crate::menus::toast(tr!("Set a passcode first"));
         return;
@@ -167,7 +182,7 @@ pub fn lock_now() {
 
 fn check_idle() {
     let minutes = with_app(|app| app.settings.auto_lock).unwrap_or(0);
-    if minutes == 0 || !tg().passcode_on() || tg().is_locked() {
+    if minutes == 0 || !tg().passcode_on() || (tg().is_locked() && ui().is_none_or(|w|!w.get_space_secondary())) {
         return;
     }
     let idle = LAST_INPUT.with(Cell::get).elapsed();

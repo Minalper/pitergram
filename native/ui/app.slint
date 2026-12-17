@@ -2852,6 +2852,7 @@ component MicrophoneChoice inherits Rectangle {
 }
 
 component SettingsPanel inherits Rectangle {
+    callback open-space();
     in-out property <string> page: "main";
     // "Язык": the current choice
     in property <string> language-label;
@@ -3096,6 +3097,12 @@ component SettingsPanel inherits Rectangle {
             }
 
             if root.page == "main": SettingsCard {
+                SettingsRow {
+                    label: @tr("Hidden potato");
+                    tint: #bd824b;
+                    icon: "M3 12Q12 1 21 12Q12 23 3 12ZM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+                    clicked => { root.open-space(); }
+                }
                 SettingsRow {
                     label: @tr("Passcode");
                     value: root.passcode-on ? @tr("On") : @tr("Off");
@@ -3524,7 +3531,24 @@ component SettingsPanel inherits Rectangle {
     }
 }
 
+export struct SpaceChat { title: string, initial: string, tint: color, paused: bool, preview: string }
+export struct SpaceLine { sender: string, date: string, text: string, outgoing: bool }
+
 export component AppWindow inherits Window {
+    in property <bool> space-open;
+    in property <bool> space-secondary;
+    in property <bool> space-busy;
+    in property <bool> space-has-code;
+    in property <int> space-selected: -1;
+    in property <string> space-status;
+    in property <[SpaceChat]> space-chats;
+    in property <[string]> space-dates;
+    in property <[SpaceLine]> space-lines;
+    in property <[string]> space-options;
+    callback space-action(string, int);
+    callback space-code(string, string);
+    callback space-search(string);
+    private property <bool> space-visible: root.space-open && ((root.stage == "locked" && root.space-secondary) || (root.stage == "ready" && !root.space-secondary));
     in property <string> window-title: "Pitergram";
     // Sign-in: where the code went, resending it, the QR code
     in property <string> code-hint;
@@ -3572,7 +3596,7 @@ export component AppWindow inherits Window {
     callback update-notes();
     // The badge: "О программе" in the settings
     callback open-update();
-    title: root.window-title;
+    title: root.space-secondary ? "Pitergram" : root.window-title;
     icon: @image-url("../icons/32x32.png");
     preferred-width: 960px;
     preferred-height: 680px;
@@ -4183,11 +4207,17 @@ export component AppWindow inherits Window {
 
     // Esc peels one layer at a time, as in Telegram Desktop: an open menu or
     // dialog, the reply/edit strip, then the open chat.
+    changed space-visible => {
+        if (!root.space-visible && root.stage == "ready") { keys.focus(); }
+    }
     forward-focus: keys;
     keys := FocusScope {
+        visible: !root.space-visible;
+        enabled: !root.space-visible;
         width: root.width;
         height: root.height;
         capture-key-pressed(event) => {
+            if (root.space-visible) { return accept; }
             // Space pauses a video in the viewer; Left/Right switches media.
             if (event.text == " " && root.viewer-open && root.viewer-video) {
                 root.viewer-toggle-play();
@@ -4309,7 +4339,7 @@ export component AppWindow inherits Window {
             accept
         }
 
-    if root.stage != "ready": LoginCard {
+    if root.stage != "ready" && !root.space-visible: LoginCard {
         open-accounts => { root.accounts-open = true; root.focus-keys(); }
         stage: root.stage;
         code-hint: root.code-hint;
@@ -6538,6 +6568,7 @@ export component AppWindow inherits Window {
 
     // ---- Settings: a column over the chat list, like Telegram Web
     if root.settings-open: SettingsPanel {
+        open-space => { root.space-action("open", -1); }
         open-url(url) => {
             root.open-link(url);
         }
@@ -7975,5 +8006,370 @@ export component AppWindow inherits Window {
             font-size: 14px;
         }
     }
+    }
+
+    if root.space-visible: space := FocusScope {
+        width: root.width; height: root.height;
+        property <string> page;
+        property <string> query;
+        property <length> menu-x;
+        property <length> menu-y;
+        property <bool> searching;
+        property <string> term;
+        property <string> confirm;
+        property <int> target;
+        property <int> pending-peer;
+        property <SpaceLine> pending-line;
+        property <bool> selected: root.space-selected >= 0 && root.space-selected < root.space-chats.length;
+        init => { self.focus(); }
+        changed page => { if (self.page == "") { self.focus(); } }
+        changed searching => { if (!self.searching) { self.term = ""; self.focus(); } }
+        capture-key-pressed(event) => {
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "l" || event.text == "L" || event.text == "д" || event.text == "Д" || event.text == "\u{c}")) {
+                root.space-action("lock", -1);
+                return accept;
+            }
+            if (root.space-secondary && self.selected && self.page == "" && self.confirm == ""
+                && (event.modifiers.control || event.modifiers.meta) && (event.text == "f" || event.text == "F" || event.text == "а" || event.text == "А")) {
+                self.searching = true;
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (root.space-secondary) { root.space-action("lock", -1); }
+                else if (self.confirm != "") { self.confirm = ""; }
+                else if (self.page != "") { self.page = ""; }
+                else { root.space-action("close", -1); }
+                return accept;
+            }
+            if (self.confirm != "" || (root.space-secondary ? self.page != "" || event.text == Key.Tab : self.page == "") || (event.modifiers.control && event.text == Key.Tab)) { return accept; }
+            return reject;
+        }
+        Rectangle { background: Theme.bg; TouchArea { scroll-event(event) => { accept } } }
+        if root.space-secondary: secondary := Rectangle {
+            property <length> sidebar: min(340px, root.width * 0.40);
+            property <int> peer: root.space-selected;
+            changed peer => { space.searching = false; }
+            function chat-menu(x: length, y: length) {
+                space.target = root.space-selected;
+                space.menu-x = x; space.menu-y = y; space.page = "chat-menu";
+            }
+            background: Theme.flat ? Theme.bg : @linear-gradient(180deg, Theme.chat-top 0%, Theme.chat-bottom 100%);
+            Rectangle {
+                x: 0px; width: secondary.sidebar; background: Theme.raised;
+                VerticalLayout {
+                    Rectangle {
+                        height: 52px;
+                        Field {
+                            x: 10px; width: parent.width - 20px; height: 34px; border-radius: 17px;
+                            placeholder: @tr("Search"); text <=> space.query;
+                        }
+                    }
+                    local-results := ScrollView {
+                        property <string> term: space.query.to-lowercase();
+                        changed term => { self.content-y = 0px; }
+                        VerticalLayout {
+                            alignment: start;
+                            for chat[i] in root.space-chats: Rectangle {
+                                property <string> title: chat.title.to-lowercase();
+                                height: local-results.term == "" || self.title.replace-all(local-results.term, "") != self.title ? max(66px, 66px * Theme.scale) : 0px;
+                                if self.height > 0px: DialogRow {
+                                    item: { title: chat.title, initial: chat.initial, color: chat.tint, preview: chat.preview,
+                                        time: i < root.space-dates.length ? root.space-dates[i] : "", active: i == root.space-selected };
+                                    context(x, y) => {
+                                        if (!root.space-busy) {
+                                            root.space-action("select", i);
+                                            if (root.space-selected == i) { secondary.chat-menu(x, y); }
+                                        }
+                                    }
+                                    clicked => { if (!root.space-busy) { space.focus(); root.space-action("select", i); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: secondary.sidebar; width: parent.width - self.x;
+                Rectangle {
+                    y: 0px; height: 52px; background: Theme.raised;
+                    if space.selected: HorizontalLayout {
+                        padding-left: 12px; padding-right: 150px; spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Avatar { size: 36px; initial: root.space-chats[root.space-selected].initial; tint: root.space-chats[root.space-selected].tint; }
+                        }
+                        Text { text: root.space-chats[root.space-selected].title; color: Theme.text; overflow: elide; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    if space.selected: Rectangle {
+                        x: parent.width - 146px; width: 44px; height: 44px; border-radius: 22px;
+                        accessible-role: button; accessible-label: @tr("Search in chat");
+                        background: find-hit.has-hover ? Theme.hover : transparent;
+                        StrokeIcon { commands: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"; }
+                        find-hit := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { space.searching = !space.searching; if (!space.searching) { space.focus(); } }
+                        }
+                    }
+                    if space.selected: Rectangle {
+                        x: parent.width - 54px; width: 44px; height: 44px; border-radius: 22px;
+                        accessible-role: button; accessible-label: @tr("Menu");
+                        background: more.has-hover ? Theme.hover : transparent;
+                        Text { text: "•••"; color: Theme.dim; horizontal-alignment: center; vertical-alignment: center; }
+                        more := TouchArea { enabled: !root.space-busy; mouse-cursor: pointer; clicked => { secondary.chat-menu(root.width, 50px); } }
+                    }
+                }
+                if space.searching && space.selected: Rectangle {
+                    y: 52px; height: 46px; background: Theme.raised;
+                    Field {
+                        width: parent.width - 24px; height: 34px; border-radius: 17px;
+                        placeholder: @tr("Search in chat");
+                        init => { self.grab-focus(); }
+                        edited(q) => { space.term = q.to-lowercase(); }
+                    }
+                }
+                if !space.selected || root.space-lines.length == 0: Text {
+                    text: space.selected ? @tr("No messages") : @tr("Select a chat"); color: Theme.dim; horizontal-alignment: center; vertical-alignment: center;
+                }
+                if space.selected: ListView {
+                    y: space.searching ? 98px : 52px; height: parent.height - self.y;
+                    property <int> peer: root.space-selected;
+                    changed peer => { self.content-y = min(0px, self.visible-height - self.content-height); }
+                    changed content-height => { self.content-y = min(0px, self.visible-height - self.content-height); }
+                    for entry[pos] in root.space-lines: Rectangle {
+                        property <int> i: root.space-lines.length - 1 - pos;
+                        property <SpaceLine> line: root.space-lines[self.i];
+                        property <string> body: line.text.to-lowercase();
+                        height: space.term == "" || self.body.replace-all(space.term, "") != self.body ? bubble.height + 8px : 0px;
+                        function line-menu(x: length, y: length) {
+                            space.pending-peer = root.space-selected; space.pending-line = line; space.target = i;
+                            space.menu-x = x; space.menu-y = y; space.page = "line-menu";
+                        }
+                        bubble := Rectangle {
+                            visible: parent.height > 0px;
+                            TouchArea {
+                                enabled: !root.space-busy;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                        line-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    }
+                                }
+                            }
+                            x: line.outgoing ? parent.width - self.width - 14px : 14px;
+                            width: min(parent.width * 0.86, 560px, max(216px, measure.preferred-width + 26px));
+                            height: local-body.preferred-height + 46px;
+                            background: line.outgoing ? Theme.bubble-out : Theme.bubble-in;
+                            border-radius: 18px;
+                            border-bottom-left-radius: line.outgoing ? 18px : 6px;
+                            border-bottom-right-radius: line.outgoing ? 6px : 18px;
+                            measure := Text { text: line.text; font-size: 15.5px * Theme.scale; visible: false; }
+                            HorizontalLayout {
+                                x: 12px; y: 2px; width: parent.width - 18px; height: 30px; spacing: 6px;
+                                Text { text: line.sender; color: line.outgoing ? Theme.active-text : Theme.accent; font-size: 13px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { text: line.date; color: line.outgoing ? #ffffffbf : Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                Button {
+                                    accessible-role: button; accessible-label: @tr("Menu");
+                                    width: 30px; text: "•••"; kind: "link"; enabled: !root.space-busy;
+                                    clicked => { line-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                                }
+                            }
+                            local-body := Text {
+                                x: 12px; y: 32px; width: parent.width - 24px; text: line.text; wrap: word-wrap;
+                                color: line.outgoing ? Theme.active-text : Theme.text; font-size: 15.5px * Theme.scale;
+                            }
+                        }
+                    }
+                }
+                if root.space-status != "": Rectangle {
+                    y: parent.height - self.height; height: 36px; background: Theme.menu;
+                    Text { text: @tr("Action failed"); color: Theme.danger; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            if space.page != "": TouchArea { clicked => { space.page = ""; } scroll-event(event) => { accept } }
+            if space.page != "" && space.selected: Rectangle {
+                x: min(space.menu-x, parent.width - self.width - 12px);
+                y: min(space.menu-y, parent.height - self.height - 6px);
+                width: 224px; height: menu.preferred-height; background: Theme.menu; border-radius: 10px; border-width: 1px; border-color: Theme.border;
+                menu := VerticalLayout {
+                    padding: 4px;
+                    if space.page == "chat-menu": DrawerItem {
+                        text: root.space-chats[root.space-selected].paused ? @tr("Resume") : @tr("Freeze");
+                        clicked => { space.page = ""; space.confirm = "pause"; }
+                    }
+                    DrawerItem {
+                        text: space.page == "chat-menu" ? @tr("Remove chat") : @tr("Delete");
+                        clicked => {
+                            space.confirm = space.page == "chat-menu" ? "remove" : "delete";
+                            space.page = "";
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - 102px; y: 4px; width: 44px; height: 44px; border-radius: 22px;
+                background: lock-hit.has-hover ? Theme.hover : transparent;
+                accessible-role: button; accessible-label: @tr("Lock");
+                StrokeIcon { commands: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"; }
+                // The normal close action is ignored during a write.
+                lock-hit := TouchArea { mouse-cursor: pointer; clicked => { root.space-action(root.space-busy ? "lock" : "close", -1); } }
+            }
+        }
+        if !root.space-secondary: VerticalLayout {
+            padding: 12px; spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: @tr("Hidden potato"); color: Theme.text; font-size: 18px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Button {
+                    width: 136px; kind: "ghost"; text: @tr("Second code"); enabled: !root.space-busy;
+                    clicked => { space.page = "code"; }
+                }
+                Button {
+                    width: 116px; kind: "ghost"; text: @tr("Refresh"); enabled: !root.space-busy;
+                    clicked => { root.space-action("refresh", -1); }
+                }
+                Button {
+                    width: 112px; kind: "ghost"; text: @tr("Close");
+                    clicked => { root.space-action("close", -1); }
+                }
+            }
+            Text {
+                text: @tr("Read only. Copies of cached text sync while the main account is open.")
+                    + " " + (root.passcode-on ? @tr("The main passcode encrypts these chats even without a second code.") : @tr("These chats will be stored unencrypted."));
+                color: root.passcode-on ? Theme.dim : Theme.text; font-size: 13px; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 12px; vertical-stretch: 1;
+                VerticalLayout {
+                    width: min(320px, root.width * 0.32); spacing: 6px;
+                    Button {
+                        text: @tr("Add chat"); enabled: !root.space-busy;
+                        clicked => { root.space-search(""); space.page = "add"; }
+                    }
+                    ListView {
+                        for chat[i] in root.space-chats: chat-row := Rectangle {
+                            height: 60px; border-radius: 8px; clip: true;
+                            property <bool> active: i == root.space-selected && space.page == "";
+                            background: self.active ? Theme.active : hit.has-hover ? Theme.hover : Theme.raised;
+                            VerticalLayout {
+                                padding: 8px;
+                                Text { text: chat.title; color: chat-row.active ? Theme.active-text : Theme.text; font-weight: 600; overflow: elide; }
+                                Text { text: (chat.paused ? @tr("Paused") + " · " : "") + chat.preview; color: chat-row.active ? Theme.active-text : Theme.dim; font-size: 13px; overflow: elide; }
+                            }
+                            hit := TouchArea {
+                                enabled: !root.space-busy; mouse-cursor: pointer;
+                                clicked => { space.page = ""; root.space-action("select", i); }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1; clip: true;
+                    if space.page == "add" && !root.space-secondary: VerticalLayout {
+                        spacing: 8px;
+                        Field {
+                            placeholder: @tr("Search chats"); init => { self.grab-focus(); }
+                            edited(query) => { root.space-search(query); }
+                        }
+                        if root.space-options.length == 0: Text { text: @tr("No chats found"); color: Theme.dim; }
+                        ListView {
+                            for title[i] in root.space-options: Rectangle {
+                                height: 46px; background: option.has-hover ? Theme.hover : Theme.raised;
+                                Text { x: 10px; width: parent.width - 20px; text: title; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                                option := TouchArea {
+                                    enabled: !root.space-busy; mouse-cursor: pointer;
+                                    clicked => { space.page = ""; root.space-action("add", i); }
+                                }
+                            }
+                        }
+                        Button { text: @tr("Cancel"); kind: "ghost"; clicked => { space.page = ""; } }
+                    }
+                    if space.page == "code" && !root.space-secondary: VerticalLayout {
+                        alignment: start; spacing: 8px;
+                        Text {
+                            text: root.passcode-on ? @tr("Enter a different code on the lock screen to open only this space.") : @tr("Turn on the main passcode in Settings first.");
+                            color: Theme.text; wrap: word-wrap; font-size: 14px;
+                        }
+                        if root.passcode-on: VerticalLayout {
+                            spacing: 8px;
+                            code := Field { password: true; placeholder: @tr("Second code"); enabled: !root.space-busy; }
+                            repeat := Field { password: true; placeholder: @tr("Repeat second code"); enabled: !root.space-busy; }
+                            Button {
+                                text: @tr("Save"); enabled: !root.space-busy && code.text != "" && repeat.text != "";
+                                clicked => { root.space-code(code.text, repeat.text); code.text = ""; repeat.text = ""; space.page = ""; }
+                            }
+                        }
+                        if root.space-has-code: Button {
+                            text: @tr("Remove second code"); kind: "ghost"; enabled: !root.space-busy;
+                            clicked => { space.page = ""; space.confirm = "clear-code"; }
+                        }
+                        Button { text: @tr("Cancel"); kind: "ghost"; clicked => { space.page = ""; } }
+                    }
+                    if space.page == "" && !space.selected: Text {
+                        text: @tr("Select a chat"); color: Theme.dim; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    if space.page == "" && space.selected: VerticalLayout {
+                        spacing: 6px;
+                        Text { text: root.space-chats[root.space-selected].title; color: Theme.text; overflow: elide; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                text: root.space-chats[root.space-selected].paused ? @tr("Resume") : @tr("Freeze"); kind: "ghost"; enabled: !root.space-busy;
+                                clicked => { root.space-action("pause", root.space-selected); }
+                            }
+                            Button {
+                                text: @tr("Remove chat"); kind: "ghost"; enabled: !root.space-busy;
+                                clicked => { space.target = root.space-selected; space.confirm = "remove"; }
+                            }
+                        }
+                        if root.space-lines.length == 0: Text { text: @tr("No cached messages"); color: Theme.dim; }
+                        lines := ListView {
+                            property <int> peer: root.space-selected;
+                            changed peer => { self.content-y = 0px; }
+                            for line[i] in root.space-lines: Rectangle {
+                                height: body.preferred-height + 54px; background: line.outgoing ? Theme.chat-top : Theme.raised;
+                                HorizontalLayout {
+                                    x: 10px; y: 6px; width: parent.width - 20px; height: 28px; spacing: 6px;
+                                    Text { text: line.sender; horizontal-stretch: 1; overflow: elide; color: Theme.accent; font-weight: 600; vertical-alignment: center; }
+                                    Text { text: line.date; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                    Button {
+                                        width: 86px; kind: "link"; text: @tr("Delete"); enabled: !root.space-busy;
+                                        clicked => { space.pending-peer = root.space-selected; space.pending-line = line; space.target = i; space.confirm = "delete"; }
+                                    }
+                                }
+                                body := Text { x: 10px; y: 38px; width: parent.width - 20px; text: line.text; wrap: word-wrap; color: Theme.text; }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.space-status != "": Text { text: root.space-status; wrap: word-wrap; color: Theme.accent; font-size: 13px; }
+        }
+        if space.confirm != "": confirmation := Modal {
+            property <string> pause-label: space.selected && root.space-chats[root.space-selected].paused ? @tr("Resume") : @tr("Freeze");
+            title: space.confirm == "pause" ? self.pause-label : space.confirm == "remove" ? @tr("Remove chat?") : space.confirm == "delete" ? @tr("Delete message?") : @tr("Remove second code?");
+            close => { space.confirm = ""; }
+            Text {
+                text: space.confirm == "pause" ? (space.selected && root.space-chats[root.space-selected].paused
+                        ? @tr("Resume updates for this chat on this device?") : @tr("Stop updating this chat on this device?"))
+                    : space.confirm == "clear-code" ? (root.passcode-on ? @tr("Only sign-in with the second code will be disabled. The main passcode will still encrypt these chats.") : @tr("These chats will be stored unencrypted."))
+                    : @tr("Only the local copy will be removed. Telegram is not affected.");
+                color: Theme.text; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { kind: "ghost"; text: @tr("Cancel"); clicked => { space.confirm = ""; } }
+                Button {
+                    text: space.confirm == "pause" ? confirmation.pause-label : @tr("Delete"); enabled: !root.space-busy;
+                    clicked => {
+                        if ((space.confirm == "remove" || space.confirm == "pause") && space.selected && space.target == root.space-selected) { root.space-action(space.confirm, space.target); }
+                        else if (space.confirm == "delete" && space.pending-peer == root.space-selected
+                            && space.target < root.space-lines.length && root.space-lines[space.target] == space.pending-line) {
+                            root.space-action("delete", space.target);
+                        }
+                        else if (space.confirm == "clear-code" && !root.space-secondary) { root.space-action("clear-code", -1); }
+                        space.confirm = "";
+                    }
+                }
+            }
+        }
     }
 }

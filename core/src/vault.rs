@@ -29,6 +29,25 @@ const LANES: u32 = 1;
 /// The 32-byte key; wiped from memory when dropped.
 pub struct Key([u8; 32]);
 
+impl Key {
+    pub(crate) fn random() -> Self { Self(random()) }
+
+    // Never interpret arbitrary sealed Telegram fields as a space key.
+    pub(crate) fn wrap(&self, key: &Key, context: &[u8]) -> Vec<u8> {
+        let mut bytes = [context, &key.0].concat();
+        let sealed = seal(self, &bytes);
+        bytes.fill(0);
+        sealed
+    }
+
+    pub(crate) fn unwrap_key(&self, sealed: &[u8], context: &[u8]) -> Option<Key> {
+        let mut bytes = open(self, sealed)?;
+        let key = bytes.strip_prefix(context).and_then(|b| b.try_into().ok()).map(Key);
+        bytes.fill(0);
+        key
+    }
+}
+
 impl Drop for Key {
     fn drop(&mut self) {
         for byte in self.0.iter_mut() {
@@ -48,6 +67,13 @@ pub struct VaultFile {
     pub lanes: u32,
     /// Hex: nonce, then the sealed check text.
     pub check: String,
+}
+
+impl VaultFile {
+    pub(crate) fn current_parameters(&self) -> bool {
+        self.version == 1 && self.memory_kib == MEMORY_KIB && self.passes == PASSES
+            && self.lanes == LANES && self.salt.len() == 32
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,7 +105,7 @@ fn derive(passcode: &str, salt: &[u8], memory_kib: u32, passes: u32, lanes: u32)
     Ok(Key(out))
 }
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut out = [0u8; N];
     SystemRandom::new().fill(&mut out).expect("the system's random source works");
     out

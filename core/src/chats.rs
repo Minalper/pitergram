@@ -109,6 +109,15 @@ pub async fn cached_history(
     with_db(&db, |conn| cache::load_messages(conn, peer_id, before_id, limit))
 }
 
+/// Read the local snapshot without marking a conversation as read or opening a peer.
+pub async fn space_history(tg: &Telegram, owner: i64, peer: i64) -> Result<Vec<MessageRow>, UiError> {
+    let handles = tg.handles().await?;
+    if handles.owner != owner || tg.is_locked() {
+        return Err(UiError::new("STALE", "Account changed"));
+    }
+    with_db(&handles.db, |conn| cache::load_messages(conn, peer, None, MAX_HISTORY_PAGE))
+}
+
 pub async fn cached_keyboard(
     tg: &Telegram,
     peer_id: i64,

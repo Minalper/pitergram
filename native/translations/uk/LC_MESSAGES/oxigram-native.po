@@ -2529,3 +2529,108 @@ msgstr "Коли буде в мережі"
 
 msgid "Media"
 msgstr "Медіа"
+
+msgid "Add chat"
+msgstr "Додати чат"
+
+msgid "Enter a different code on the lock screen to open only this space."
+msgstr "Щоб відкрити лише цей розділ, введіть другий код на екрані блокування."
+
+msgid "Freeze"
+msgstr "Заморозити"
+
+msgid "Hidden potato"
+msgstr "Прихована картопля"
+
+msgid "No cached messages"
+msgstr "У кеші немає повідомлень"
+
+msgid "No chats found"
+msgstr "Чатів не знайдено"
+
+msgid "Only the local copy will be removed. Telegram is not affected."
+msgstr "Буде видалено лише локальну копію. У Telegram нічого не зміниться."
+
+msgid "Paused"
+msgstr "На паузі"
+
+msgid "Read only. Copies of cached text sync while the main account is open."
+msgstr "Лише читання. Копії тексту з кешу оновлюються, поки відкрито основний обліковий запис."
+
+msgid "Remove chat"
+msgstr "Прибрати чат"
+
+msgid "Remove chat?"
+msgstr "Прибрати чат?"
+
+msgid "Remove second code"
+msgstr "Видалити другий код"
+
+msgid "Remove second code?"
+msgstr "Видалити другий код?"
+
+msgid "Repeat second code"
+msgstr "Повторіть другий код"
+
+msgid "Resume"
+msgstr "Відновити"
+
+msgid "Search chats"
+msgstr "Пошук чатів"
+
+msgid "Second code"
+msgstr "Другий код"
+
+msgid "Turn on the main passcode in Settings first."
+msgstr "Спершу ввімкніть основний код-пароль у налаштуваннях."
+
+msgid "These chats will be stored unencrypted."
+msgstr "Ці чати зберігатимуться без шифрування."
+
+msgid "The main passcode encrypts these chats even without a second code."
+msgstr "Основний код-пароль шифрує ці чати навіть без другого коду."
+
+msgid "Only sign-in with the second code will be disabled. The main passcode will still encrypt these chats."
+msgstr "Вимкнеться лише вхід за другим кодом. Чати залишаться зашифрованими основним кодом-паролем."
+
+msgid "Resume updates for this chat on this device?"
+msgstr "Відновити оновлення чату на цьому пристрої?"
+
+msgid "Stop updating this chat on this device?"
+msgstr "Припинити оновлення чату на цьому пристрої?"
+
+msgid "No messages"
+msgstr "Немає повідомлень"
+
+msgid "Menu"
+msgstr "Меню"
+
+msgid "Pause"
+msgstr "Призупинити"
+
+msgid "Action failed"
+msgstr "Не вдалося виконати дію"
+
+msgid "Space limit reached"
+msgstr "Досягнуто ліміту другого простору"
+
+msgid "Reopen the space to refresh it."
+msgstr "Закрийте та знову відкрийте другий простір."
+
+msgid "Choose a different second code."
+msgstr "Другий код має відрізнятися від основного."
+
+msgid "Could not open or save the local space."
+msgstr "Не вдалося відкрити чи зберегти другий простір."
+
+msgid "Second code removed"
+msgstr "Другий код видалено"
+
+msgid "Second code saved"
+msgstr "Другий код збережено"
+
+msgid "Local copies updated"
+msgstr "Локальні копії оновлено"
+
+msgid "Remove the second code and all local copies in Hidden potato first."
+msgstr "Спочатку видаліть другий код і локальні копії чатів у розділі «Прихована картопля»."

@@ -2529,3 +2529,108 @@ msgstr "Когда будет в сети"
 
 msgid "Media"
 msgstr "Медиа"
+
+msgid "Add chat"
+msgstr "Добавить чат"
+
+msgid "Enter a different code on the lock screen to open only this space."
+msgstr "Чтобы открыть только этот раздел, введите второй код на экране блокировки."
+
+msgid "Freeze"
+msgstr "Заморозить"
+
+msgid "Hidden potato"
+msgstr "Скрытая картошка"
+
+msgid "No cached messages"
+msgstr "В кэше нет сообщений"
+
+msgid "No chats found"
+msgstr "Чаты не найдены"
+
+msgid "Only the local copy will be removed. Telegram is not affected."
+msgstr "Удалится только локальная копия. В Telegram ничего не изменится."
+
+msgid "Paused"
+msgstr "На паузе"
+
+msgid "Read only. Copies of cached text sync while the main account is open."
+msgstr "Только чтение. Копии текста из кэша обновляются, пока открыт основной аккаунт."
+
+msgid "Remove chat"
+msgstr "Убрать чат"
+
+msgid "Remove chat?"
+msgstr "Убрать чат?"
+
+msgid "Remove second code"
+msgstr "Удалить второй код"
+
+msgid "Remove second code?"
+msgstr "Удалить второй код?"
+
+msgid "Repeat second code"
+msgstr "Повторите второй код"
+
+msgid "Resume"
+msgstr "Возобновить"
+
+msgid "Search chats"
+msgstr "Поиск чатов"
+
+msgid "Second code"
+msgstr "Второй код"
+
+msgid "Turn on the main passcode in Settings first."
+msgstr "Сначала включите основной код-пароль в настройках."
+
+msgid "These chats will be stored unencrypted."
+msgstr "Эти чаты будут храниться без шифрования."
+
+msgid "The main passcode encrypts these chats even without a second code."
+msgstr "Основной код-пароль шифрует эти чаты даже без второго кода."
+
+msgid "Only sign-in with the second code will be disabled. The main passcode will still encrypt these chats."
+msgstr "Отключится только вход по второму коду. Чаты останутся зашифрованы основным кодом-паролем."
+
+msgid "Resume updates for this chat on this device?"
+msgstr "Возобновить обновление чата на этом устройстве?"
+
+msgid "Stop updating this chat on this device?"
+msgstr "Остановить обновление чата на этом устройстве?"
+
+msgid "No messages"
+msgstr "Нет сообщений"
+
+msgid "Menu"
+msgstr "Меню"
+
+msgid "Pause"
+msgstr "Приостановить"
+
+msgid "Action failed"
+msgstr "Не удалось выполнить действие"
+
+msgid "Space limit reached"
+msgstr "Достигнут лимит второго пространства"
+
+msgid "Reopen the space to refresh it."
+msgstr "Закройте и снова откройте второе пространство."
+
+msgid "Choose a different second code."
+msgstr "Второй код должен отличаться от основного."
+
+msgid "Could not open or save the local space."
+msgstr "Не удалось открыть или сохранить второе пространство."
+
+msgid "Second code removed"
+msgstr "Второй код удалён"
+
+msgid "Second code saved"
+msgstr "Второй код сохранён"
+
+msgid "Local copies updated"
+msgstr "Локальные копии обновлены"
+
+msgid "Remove the second code and all local copies in Hidden potato first."
+msgstr "Сначала удалите второй код и локальные копии чатов в разделе «Скрытая картошка»."
