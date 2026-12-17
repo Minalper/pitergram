@@ -85,6 +85,7 @@ pub fn toast(text: impl AsRef<str>) {
 /// state of the checkbox (hidden when `check` is empty).
 pub fn confirm(title: &str, text: &str, ok: &str, check: &str, then: impl FnOnce(bool) + 'static) {
     let Some(ui) = ui() else { return };
+    ui.set_confirm_locked(false);
     ui.set_confirm_title(title.into());
     ui.set_confirm_text(text.into());
     ui.set_confirm_ok(ok.into());
@@ -206,10 +207,49 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
         return;
     };
     match name {
-        "pin" => act(
-            async move { actions::pin_dialog(tg(), peer, !pinned).await },
-            move || update(peer, |d| d.pinned = !pinned),
-        ),
+        "pin" | "unpin" | "unpin-local" => {
+            use actions::PinChange::{Local, Server};
+            let Some((owner, epoch, local)) = with_app(|app| {
+                (app.me_id, app.dialogs_epoch, app.local_pins.contains(&peer))
+            }) else { return };
+            let change = match name {
+                "unpin-local" if local => Local(false),
+                "unpin" if pinned && !local => Server(false),
+                "pin" if !pinned && !local => Server(true),
+                _ => return,
+            };
+            run(async move { actions::pin_dialog(tg(), owner, peer, change).await }, move |result| {
+                if with_app(|app| (app.me_id, app.dialogs_epoch)) != Some((owner, epoch)) {
+                    return;
+                }
+                match result {
+                    Ok(Server(value)) => update(peer, |d| d.pinned = value),
+                    Ok(Local(value)) => {
+                        with_app(|app| {
+                            app.local_pins.retain(|&id| id != peer);
+                            if value {
+                                app.local_pins.insert(0, peer);
+                            }
+                            app.sort_dialogs();
+                            app.refresh_dialogs();
+                        });
+                        toast(if value {
+                            tr!("Telegram could not pin this chat. Pinned on this device only.")
+                        } else if pinned {
+                            tr!("Local pin removed. Still pinned in Telegram.")
+                        } else {
+                            tr!("Local pin removed")
+                        });
+                    }
+                    Err(err) if !session_lost(&err.code) => toast(if pinned && !local {
+                        tr!("Could not unpin in Telegram")
+                    } else {
+                        tr!("Could not save local pins")
+                    }),
+                    Err(_) => {}
+                }
+            });
+        }
         "read" => act(
             async move { chats::mark_read(tg(), peer).await },
             move || update(peer, |d| d.unread = 0),
@@ -257,6 +297,7 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
                     act(async move { actions::delete_chat(tg(), peer).await }, move || {
                         let was_open = with_app(|app| {
                             app.dialogs.retain(|d| d.id != peer);
+                            app.local_pins.retain(|&id| id != peer);
                             let open = app.chat == Some(peer);
                             if open {
                                 app.chat = None;
@@ -361,7 +402,6 @@ pub(crate) fn signed_out(state: oxigram_core::tg::UiState) {
     // Chats, messages, pictures, search, profile, viewer, drafts.
     crate::forget_view();
     crate::drafts::clear();
-    crate::folders::clear();
     crate::contacts::clear();
     with_app(|app| {
         app.me_id = 0;

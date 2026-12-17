@@ -70,13 +70,19 @@ pub fn wire(ui: &AppWindow) {
     ui.on_dialog_menu(|index, x, y| {
         let found = with_app(|app| {
             let peer = app.shown.get(index as usize).copied()?;
-            app.dialog(peer).cloned()
+            Some((app.dialog(peer)?.clone(), app.local_pins.contains(&peer)))
         })
         .flatten();
-        let Some(d) = found else { return };
+        let Some((d, local)) = found else { return };
         let mut items = vec![
             entry("open", &tr!("Open"), OPEN),
-            if d.pinned { entry("pin", &tr!("Unpin"), UNPIN) } else { entry("pin", &tr!("Pin"), PIN) },
+            if local {
+                entry("unpin-local", &tr!("Unpin locally"), UNPIN)
+            } else if d.pinned {
+                entry("unpin", &tr!("Unpin"), UNPIN)
+            } else {
+                entry("pin", &tr!("Pin"), PIN)
+            },
             if d.unread > 0 {
                 entry("read", &tr!("Mark as Read"), READ)
             } else {

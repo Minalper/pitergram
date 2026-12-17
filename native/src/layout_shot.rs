@@ -36,6 +36,25 @@ fn save(window: &MinimalSoftwareWindow, width: u32, height: u32, path: &std::pat
 }
 
 #[test]
+fn lock_clears_folder_editor_and_delete_confirmation() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Offscreen(window))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_stage("ready".into());
+    ui.set_folders_open(true);
+    ui.set_folders_busy(true);
+    ui.set_folder_index(1);
+    ui.set_folder_name("Private".into());
+    ui.set_confirm_open(true);
+    ui.set_confirm_text("Delete Private?".into());
+    crate::clear_account_modals(&ui);
+    ui.set_stage("locked".into());
+    assert!(!ui.get_folders_open() && !ui.get_folders_busy() && !ui.get_confirm_open());
+    assert_eq!(ui.get_folder_index(), -1);
+    assert!(ui.get_folder_name().is_empty() && ui.get_confirm_text().is_empty());
+}
+
+#[test]
 #[ignore]
 fn layout_shot() {
     let Ok(dir) = std::env::var("OXIGRAM_SHOT_DIR") else { return };
@@ -137,6 +156,17 @@ fn layout_shot() {
         .collect();
     ui.set_messages(ModelRc::new(VecModel::from(messages)));
     ui.set_info_title("Канал".into());
+    assert!(!theme.get_chaos() && !theme.get_rainbow());
+    ui.invoke_chat_transition();
+    ui.invoke_arrive(77);
+    assert_eq!(theme.get_arrival(), 0.0);
+    theme.set_motion(true);
+    ui.invoke_arrive(77);
+    assert_eq!(theme.get_arrival_id(), 77);
+    assert!(theme.get_arrival() > 0.0);
+    ui.invoke_chat_transition();
+    assert_eq!(theme.get_arrival(), 0.0);
+    theme.set_motion(false);
     for (width, height) in [(1690u32, 900u32), (1352, 800), (1170, 800), (1100, 800), (900, 700)] {
         window.set_size(slint::PhysicalSize::new(width, height));
         ui.show().unwrap();
@@ -148,6 +178,58 @@ fn layout_shot() {
     // The proxy window, with a server and with the WebSocket bypass.
     window.set_size(slint::PhysicalSize::new(1100, 800));
     ui.set_info_open(false);
+    ui.set_folders_open(true);
+    ui.set_folder_index(0);
+    save(&window, 1100, 800, &dir.join("shot-folders.png"));
+    ui.set_folders_open(false);
+    let feed: Vec<crate::MessageItem> = (1..=18).map(|id| {
+        let outgoing = id % 2 == 0;
+        crate::MessageItem {
+            id, outgoing, sender_slot: true, show_sender_avatar: true, tail: true,
+            sender: if outgoing { "Вы" } else { "Аня" }.into(),
+            sender_color: theme.get_accent(), sender_avatar_color: theme.get_accent(),
+            sender_initial: if outgoing { "В" } else { "А" }.into(),
+            text: format!("{id} · Привет! Как насчёт картошки на ужин?").into(),
+            time: "18:00".into(), ..Default::default()
+        }
+    }).collect();
+    ui.set_messages(ModelRc::new(VecModel::from(feed)));
+    theme.set_flat(true);
+    ui.invoke_scroll_to_bottom();
+    save(&window, 1100, 800, &dir.join("shot-feed.png"));
+    theme.set_horizontal(true);
+    ui.invoke_scroll_to_bottom();
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+        ui.invoke_scroll_to_bottom();
+        save(&window, 1100, 800, &dir.join("shot-side.png"));
+    }
+    assert!(ui.get_stick_bottom());
+    let previous = ui.get_messages();
+    ui.set_messages(ModelRc::new(VecModel::from(vec![crate::MessageItem {
+        id: 91, text: "Long post\n".repeat(90).into(), multiline: true, ..Default::default()
+    }])));
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+        ui.invoke_scroll_to_bottom();
+        save(&window, 1100, 800, &dir.join("shot-tall.png"));
+    }
+    assert!(ui.get_stick_bottom());
+    window.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(520.0, 300.0), delta_x: 0.0, delta_y: -64.0,
+    });
+    assert!(!ui.get_stick_bottom(), "reading a tall card must pause auto-follow");
+    ui.invoke_scroll_to_bottom();
+    assert!(ui.get_stick_bottom());
+    ui.set_messages(previous);
+    theme.set_horizontal(false);
+    theme.set_rainbow(true);
+    theme.set_chaos(true);
+    theme.set_phase(40.0);
+    save(&window, 1100, 800, &dir.join("shot-potato.png"));
+    theme.set_chaos(false);
+    theme.set_rainbow(false);
+    theme.set_flat(false);
     ui.set_proxy_open(true);
     ui.set_proxy_enabled(true);
     for kind in ["socks5", "websocket"] {

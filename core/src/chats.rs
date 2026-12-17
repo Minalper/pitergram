@@ -1054,10 +1054,68 @@ fn dialog_row(dialog: &Dialog) -> DialogRow {
     }
 }
 
+#[path = "folder_edit.rs"]
+mod folder_edit;
+
+pub enum FolderChange {
+    Create { name: String, categories: [bool; 5], chat: Option<i64> },
+    Rename(String),
+    Membership { chat: i64, add: bool },
+    Delete,
+}
+
+/// Fetch immediately before writing: UpdateDialogFilter replaces all fields, not just the edit.
+pub async fn change_folder(
+    tg: &Telegram, self_id: i64, id: i32, revision: u64, change: FolderChange,
+) -> Result<i32, UiError> {
+    use folder_edit as edit;
+    let handles = tg.handles().await?;
+    if handles.client.get_me().await?.id().bare_id() != Some(self_id) {
+        return Err(UiError::new("FILTER_CHANGED", "Account changed"));
+    }
+    let input = match &change {
+        FolderChange::Create { chat: Some(chat), .. } | FolderChange::Membership { chat, .. } => {
+            Some((&resolve_peer(&handles, *chat).await?).into())
+        },
+        _ => None,
+    };
+    let tl::enums::messages::DialogFilters::Filters(found) = handles.client
+        .invoke(&tl::functions::messages::GetDialogFilters {}).await?;
+    let invalid = |code: &'static str| UiError::new(code, code);
+    let filter = match change {
+        FolderChange::Create { name, categories, .. } => {
+            Some(edit::create(&found.filters, &name, categories, input).map_err(invalid)?)
+        }
+        other => {
+            let f = edit::checked(found.filters, id, revision).map_err(invalid)?;
+            match other {
+                FolderChange::Delete => None,
+                FolderChange::Rename(name) => Some(edit::rename(f, &name).map_err(invalid)?),
+                FolderChange::Membership { chat, add } => Some(edit::membership(
+                    f, input.ok_or_else(|| invalid("PEER_UNKNOWN"))?, add,
+                    |p| input_peer_id(p, self_id) == Some(chat),
+                ).map_err(invalid)?),
+                FolderChange::Create { .. } => unreachable!(),
+            }
+        }
+    };
+    let id = filter.as_ref().map_or(id, |f| f.id);
+    let request = tl::functions::messages::UpdateDialogFilter {
+        id, filter: filter.map(tl::enums::DialogFilter::Filter),
+    };
+    if !handles.client.invoke(&request).await? {
+        return Err(invalid("FILTER_CHANGED"));
+    }
+    Ok(if request.filter.is_some() { id } else { 0 })
+}
+
 /// A chat folder, with the rules official clients use to fill it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
+    /// Shared folders are read-only.
+    #[serde(skip)]
+    pub revision: Option<u64>,
     pub id: i32,
     pub title: String,
     pub emoticon: Option<String>,
@@ -1104,6 +1162,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
         .into_iter()
         .filter_map(|filter| match filter {
             tl::enums::DialogFilter::Filter(f) => {
+                let revision = Some(folder_edit::revision(&f));
                 let tl::enums::TextWithEntities::Entities(title) = f.title;
                 let mut include = ids(&f.pinned_peers);
                 include.extend(ids(&f.include_peers));
@@ -1111,6 +1170,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
                     id: f.id,
                     title: title.text,
                     emoticon: f.emoticon,
+                    revision,
                     contacts: f.contacts,
                     non_contacts: f.non_contacts,
                     groups: f.groups,
@@ -1131,6 +1191,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
                     id: f.id,
                     title: title.text,
                     emoticon: f.emoticon,
+                    revision: None,
                     contacts: false,
                     non_contacts: false,
                     groups: false,

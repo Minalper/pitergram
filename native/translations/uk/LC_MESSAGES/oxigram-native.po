@@ -10,6 +10,72 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+msgid "Chat folders"
+msgstr "Папки чатів"
+
+msgid "New folder"
+msgstr "Нова папка"
+
+msgid "Edit folder"
+msgstr "Змінити папку"
+
+msgid "Folder name"
+msgstr "Назва папки"
+
+msgid "Include current chat"
+msgstr "Включити поточний чат"
+
+msgid "Non-contacts"
+msgstr "Не з контактів"
+
+msgid "Groups"
+msgstr "Групи"
+
+msgid "Channels"
+msgstr "Канали"
+
+msgid "Bots"
+msgstr "Боти"
+
+msgid "Remove current chat"
+msgstr "Прибрати поточний чат із папки"
+
+msgid "Add current chat"
+msgstr "Додати поточний чат до папки"
+
+msgid "Delete folder"
+msgstr "Видалити папку"
+
+msgid "Create"
+msgstr "Створити"
+
+msgid "Rename"
+msgstr "Перейменувати"
+
+msgid "Enter a folder name (1–12 characters)."
+msgstr "Введіть назву папки (1–12 символів)."
+
+msgid "A folder needs a chat or category."
+msgstr "У папці має бути хоча б один чат або категорія."
+
+msgid "Rename formatted titles in Telegram."
+msgstr "Папки з форматуванням у назві перейменуйте в Telegram."
+
+msgid "Folder changed. Please reopen it."
+msgstr "Папка змінилася. Відкрийте її знову."
+
+msgid "Telegram folder limit reached."
+msgstr "Досягнуто ліміту папок Telegram."
+
+msgid "Shared folders are read-only."
+msgstr "Спільні папки доступні лише для читання."
+
+msgid "Delete folder?"
+msgstr "Видалити папку?"
+
+msgid "Delete folder «{}»? Chats will be kept."
+msgstr "Видалити папку «{}»? Чати залишаться."
+
 msgid "Language"
 msgstr "Мова"
 
@@ -424,8 +490,29 @@ msgstr "Скинути шрифт"
 msgid "Animations"
 msgstr "Анімації"
 
-msgid "Smooth buttons, switches and chat selection."
-msgstr "Плавні переходи для кнопок, перемикачів та вибору чату."
+msgid "Discord-style feed"
+msgstr "Стрічка як у Discord"
+
+msgid "Names and messages on the left, no bubbles."
+msgstr "Імена й повідомлення ліворуч, без бульбашок."
+
+msgid "Sideways scrolling"
+msgstr "Горизонтальне прокручування"
+
+msgid "Turn the wheel to travel left and right through messages."
+msgstr "Крути коліщатко, щоб гортати розмову ліворуч і праворуч."
+
+msgid "A little bounce when you type, switch chats or get a message."
+msgstr "Нові повідомлення плавно з’являються, чати зсуваються, а літачок підстрибує під час набору."
+
+msgid "Rainbow text"
+msgstr "Райдужний текст"
+
+msgid "Potato turbulence"
+msgstr "Картопляна турбулентність"
+
+msgid "Esc turns both off. Restart and the potatoes go back to sleep."
+msgstr "Esc вимкне обидва ефекти. Після перезапуску картопля знову спить."
 
 msgid "Text size"
 msgstr "Розмір тексту"
@@ -433,8 +520,8 @@ msgstr "Розмір тексту"
 msgid "Clear"
 msgstr "Очистити"
 
-msgid "A lightweight Telegram client in Rust."
-msgstr "Легкий клієнт Telegram на Rust."
+msgid "A little Telegram client with a soft spot for potatoes."
+msgstr "Маленький клієнт Telegram. Любить розмови, Rust і картоплю."
 
 msgid "You use your own API keys, stored only on this computer. You can change them after logging out."
 msgstr "Ключі API ваші власні, зберігаються лише на цьому комп'ютері. Змінити їх можна після виходу з акаунта."
@@ -1581,6 +1668,27 @@ msgstr "Копіювати: {}"
 
 msgid "Open"
 msgstr "Відкрити"
+
+msgid "Unpin locally"
+msgstr "Відкріпити локально"
+
+msgid "Could not load local pins"
+msgstr "Не вдалося завантажити локальні закріплення"
+
+msgid "Telegram could not pin this chat. Pinned on this device only."
+msgstr "Telegram не закріпив чат. Закріплено лише на цьому пристрої."
+
+msgid "Local pin removed. Still pinned in Telegram."
+msgstr "Локальне закріплення знято. У Telegram чат залишається закріпленим."
+
+msgid "Local pin removed"
+msgstr "Локальне закріплення знято"
+
+msgid "Could not unpin in Telegram"
+msgstr "Не вдалося відкріпити чат у Telegram"
+
+msgid "Could not save local pins"
+msgstr "Не вдалося зберегти локальні закріплення"
 
 msgid "Unpin"
 msgstr "Відкріпити"

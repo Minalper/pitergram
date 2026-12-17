@@ -17,15 +17,97 @@ fn dialog_peer(peer: &PeerRef) -> tl::enums::InputDialogPeer {
     tl::types::InputDialogPeer { peer: peer.into() }.into()
 }
 
-pub async fn pin_dialog(tg: &Telegram, peer_id: i64, pinned: bool) -> Result<(), UiError> {
-    let handles = tg.handles().await?;
-    let peer = resolve_peer(&handles, peer_id).await?;
-    let request = tl::functions::messages::ToggleDialogPin {
-        pinned,
-        peer: dialog_peer(&peer),
+// Same numeric IDs as dialogs; peer_info is cleared by session.wipe(), not by paging.
+const PIN_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS local_pins (
+    position INTEGER PRIMARY KEY, owner INTEGER NOT NULL, peer INTEGER NOT NULL, UNIQUE(owner, peer));
+    CREATE TRIGGER IF NOT EXISTS forget_local_pins AFTER DELETE ON peer_info
+    WHEN OLD.subtype & 1 BEGIN DELETE FROM local_pins WHERE owner = OLD.peer_id; END;";
+const PIN_LIST: &str = "SELECT peer FROM local_pins WHERE owner = ?1 ORDER BY position DESC";
+// Check the session's USER_SELF bit in the same statement: logout can race a failed RPC.
+const PIN_INSERT: &str = "INSERT OR IGNORE INTO local_pins(owner, peer)
+    SELECT peer_id, ?2 FROM peer_info WHERE peer_id = ?1 AND subtype & 1";
+const PIN_DELETE: &str = "DELETE FROM local_pins WHERE owner = ?1 AND peer = ?2";
+
+#[test]
+fn local_pins_follow_the_account_not_the_dialog_cache() -> rusqlite::Result<()> {
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE peer_info(peer_id INTEGER PRIMARY KEY, subtype INTEGER);
+        INSERT INTO peer_info VALUES(10,1),(20,1); CREATE TABLE dialogs(peer_id INTEGER);")?;
+    db.execute_batch(PIN_SCHEMA)?;
+    for row in [[10, -7], [20, 8], [10, 9], [10, -7]] {
+        db.execute(PIN_INSERT, row)?;
+    }
+    db.execute("DELETE FROM dialogs", [])?;
+    let pins = |owner: i64| -> rusqlite::Result<Vec<i64>> {
+        db.prepare(PIN_LIST)?.query_map([owner], |row| row.get(0))?.collect()
     };
-    handles.client.invoke(&request).await?;
+    assert_eq!(pins(10)?, [9, -7]);
+    assert_eq!(pins(20)?, [8]);
+    db.execute(PIN_DELETE, [10, 9])?;
+    assert_eq!(pins(10)?, [-7]);
+    db.execute("DELETE FROM peer_info", [])?;
+    assert!(pins(10)?.is_empty() && pins(20)?.is_empty());
+    assert_eq!(db.execute(PIN_INSERT, [10, 3])?, 0);
     Ok(())
+}
+
+pub async fn local_pins(tg: &Telegram, owner: i64) -> Result<Vec<i64>, UiError> {
+    let handles = tg.handles().await?;
+    with_db(&handles.db, |conn| {
+        conn.execute_batch(PIN_SCHEMA)?;
+        conn.prepare(PIN_LIST)?.query_map([owner], |row| row.get(0))?.collect()
+    })
+}
+
+fn fallback_allowed(pin: bool, session_gone: bool) -> bool {
+    pin && !session_gone
+}
+
+#[test]
+fn pin_fallback_never_masks_failed_unpin() {
+    assert!(fallback_allowed(true, false));
+    assert!(!fallback_allowed(false, false));
+    assert!(!fallback_allowed(true, true));
+}
+
+#[derive(Clone, Copy)]
+pub enum PinChange {
+    Server(bool),
+    Local(bool),
+}
+
+pub async fn pin_dialog(tg: &Telegram, owner: i64, peer_id: i64, change: PinChange) -> Result<PinChange, UiError> {
+    let handles = tg.handles().await?;
+    with_db(&handles.db, |conn| {
+        conn.execute_batch(PIN_SCHEMA)?;
+        conn.query_row("SELECT 1 FROM peer_info WHERE peer_id = ?1 AND subtype & 1", [owner], |_| Ok(()))
+    })?;
+    if let PinChange::Server(pinned) = change {
+        let result = async {
+            let peer = resolve_peer(&handles, peer_id).await?;
+            let request = tl::functions::messages::ToggleDialogPin {
+                pinned,
+                peer: dialog_peer(&peer),
+            };
+            if !handles.client.invoke(&request).await? {
+                return Err(UiError::internal("Telegram rejected the pin change"));
+            }
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => return Ok(change),
+            Err(err) if !fallback_allowed(pinned, crate::tg::session_gone(&err.code)) => return Err(err),
+            Err(_) => {}
+        }
+    }
+    let pin = !matches!(change, PinChange::Local(false));
+    with_db(&handles.db, |conn| {
+        conn.execute(if pin { PIN_INSERT } else { PIN_DELETE }, [owner, peer_id])?;
+        conn.query_row(
+            "SELECT 1 FROM peer_info WHERE peer_id = ?1 AND subtype & 1",
+            [owner], |_| Ok(PinChange::Local(pin)),
+        )
+    })
 }
 
 /// The "unread" mark of a chat, which official clients set by hand.
@@ -90,7 +172,12 @@ pub async fn delete_chat(tg: &Telegram, peer_id: i64) -> Result<(), UiError> {
     let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     handles.client.delete_dialog(peer).await?;
-    with_db(&handles.db, |conn| cache::forget_chat(conn, peer_id))?;
+    with_db(&handles.db, |conn| {
+        conn.execute_batch(PIN_SCHEMA)?;
+        conn.execute("DELETE FROM local_pins WHERE peer = ?1 AND owner IN
+            (SELECT peer_id FROM peer_info WHERE subtype & 1)", [peer_id])?;
+        cache::forget_chat(conn, peer_id)
+    })?;
     Ok(())
 }
 

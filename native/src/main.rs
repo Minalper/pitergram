@@ -105,6 +105,7 @@ struct App {
     members: std::cell::Cell<Option<(i64, (Option<i32>, Option<i32>))>>,
     /// Every dialog, in list order (pinned first, then newest).
     dialogs: Vec<DialogRow>,
+    local_pins: Vec<i64>,
     /// Peer IDs of the rows on screen, which search and the archive narrow.
     shown: Vec<i64>,
     dialog_model: Rc<VecModel<DialogItem>>,
@@ -315,6 +316,7 @@ fn main() {
             members: std::cell::Cell::new(None),
             ui: ui.as_weak(),
             dialogs: Vec::new(),
+        local_pins: Vec::new(),
             shown: Vec::new(),
             dialog_model,
             filter: String::new(),
@@ -548,15 +550,28 @@ pub(crate) fn relabel() {
     }
 }
 
+fn clear_account_modals(ui: &AppWindow) {
+    folders::clear(ui);
+    ui.set_confirm_open(false);
+    ui.set_confirm_title(Default::default());
+    ui.set_confirm_text(Default::default());
+    ui.set_confirm_ok(Default::default());
+    ui.set_confirm_check(Default::default());
+    ui.set_confirm_checked(false);
+    ui.set_confirm_locked(false);
+}
+
 /// Forgets what the window shows of the account (on lock): chats, messages,
 /// pictures, drafts, open panels.
 fn forget_view() {
     pictures::close_viewer();
     drafts::forget_all();
     with_app(|app| {
+        app.pending = None;
         app.chat = None;
         app.generation += 1;
         app.dialogs.clear();
+        app.local_pins.clear();
         app.shown.clear();
         app.dialog_model.set_vec(Vec::new());
         app.messages.clear();
@@ -587,6 +602,9 @@ fn forget_view() {
             ui.invoke_set_composer(SharedString::new());
         }
     });
+    if let Some(ui) = ui() {
+        clear_account_modals(&ui);
+    }
     picker::reset();
 }
 
@@ -783,11 +801,20 @@ fn wire_main(ui: &AppWindow) {
 
 /// Shows the cached list at once, then the first page from Telegram.
 fn load_dialogs() {
-    let epoch = with_app(|app| app.dialogs_epoch).unwrap_or(0);
-    run(async { chats::cached_dialogs(tg()).await }, move |cached| {
+    let Some((epoch, owner)) = with_app(|app| (app.dialogs_epoch, app.me_id)) else { return };
+    run(async move {
+        let pins = oxigram_core::actions::local_pins(tg(), owner).await;
+        (pins, chats::cached_dialogs(tg()).await)
+    }, move |(pins, cached)| {
+        if with_app(|app| (app.dialogs_epoch, app.me_id)) != Some((epoch, owner)) {
+            return;
+        }
+        if pins.is_err() {
+            menus::toast(tr!("Could not load local pins"));
+        }
         with_app(|app| {
-            if app.dialogs_epoch != epoch {
-                return;
+            if let Ok(ids) = pins {
+                app.local_pins = ids;
             }
             if let Ok(rows) = cached {
                 app.dialogs = rows;
@@ -1160,6 +1187,9 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
         if record_history {
             app.nav_history.visit(peer, target);
         }
+        if app.chat != Some(peer) && let Some(ui) = app.ui.upgrade() {
+            ui.invoke_chat_transition();
+        }
         let unread_after = if target.is_none() {
             app.dialog(peer)
                 .filter(|d| d.unread > 0 && d.read_inbox > 0 && d.read_inbox < d.last_id)
@@ -1361,6 +1391,27 @@ fn load_older() {
     );
 }
 
+fn pin_order(pins: &[i64], id: i64, server: bool, date: i64) -> (u8, usize, i64) {
+    if server {
+        (0, 0, 0)
+    } else if let Some(rank) = pins.iter().position(|&peer| peer == id) {
+        (1, rank, 0)
+    } else {
+        (2, 0, date.saturating_neg())
+    }
+}
+
+#[test]
+fn local_order_survives_server_refresh() {
+    let pins = vec![-2, 4];
+    let mut rows = [(1, false, 10), (4, false, 8), (3, true, 9), (-2, false, 2), (5, false, 15)];
+    for _ in 0..2 {
+        rows.sort_by_key(|&(id, server, date)| pin_order(&pins, id, server, date));
+        assert_eq!(rows.map(|r| r.0), [3, -2, 4, 5, 1]);
+        rows.reverse();
+    }
+}
+
 impl App {
     fn dialog(&self, peer: i64) -> Option<&DialogRow> {
         self.dialogs.iter().find(|d| d.id == peer).or_else(|| self.search.stranger(peer))
@@ -1497,7 +1548,7 @@ impl App {
     /// Pinned chats keep their order on top; the rest go newest first.
     fn sort_dialogs(&mut self) {
         self.dialogs
-            .sort_by_key(|d| (!d.pinned, if d.pinned { 0 } else { -d.last_date }));
+            .sort_by_cached_key(|d| pin_order(&self.local_pins, d.id, d.pinned, d.last_date));
     }
 
     /// The list row for a dialog.
@@ -1530,7 +1581,7 @@ impl App {
             time: format::list_date(d.last_date).into(),
             unread: d.unread,
             muted: d.muted,
-            pinned: d.pinned,
+            pinned: d.pinned || self.local_pins.contains(&d.id),
             online: d.kind == "user" && format::is_online(d.presence.as_ref()),
             ticks,
             saved,
@@ -1609,7 +1660,7 @@ impl App {
         if !format::same_day(a.date, b.date) {
             return false;
         }
-        if self.chat_kind() == "group" && !b.outgoing {
+        if self.settings.flat || (self.chat_kind() == "group" && !b.outgoing) {
             return a.sender_id == b.sender_id && b.date - a.date <= RUN_GAP;
         }
         true
@@ -1684,9 +1735,21 @@ impl App {
         let track = audio::item(m);
         let has_reactions = parts.iter().any(|p| !p.reactions.is_empty());
         let quote = replies::quote(self, m);
-        let group_incoming = group && !m.outgoing && !service;
-        let show_sender_avatar = group_incoming && tail;
-        let sender_id = m.sender_id.unwrap_or_default();
+        let flat = self.settings.flat;
+        let sender_slot = (flat || (group && !m.outgoing)) && !service;
+        let show_sender_avatar = sender_slot && if flat { !joined } else { tail };
+        let sender_id = m.sender_id.unwrap_or(if m.outgoing { self.me_id } else { m.peer_id });
+        let fallback;
+        let sender_name = if flat && !joined && !service && (m.outgoing || m.sender_name.is_empty()) {
+            fallback = if m.outgoing {
+                tr!("You")
+            } else {
+                self.dialog(m.peer_id).map(format::dialog_title).unwrap_or_default()
+            };
+            &fallback
+        } else {
+            &m.sender_name
+        };
         let sender_photo = if show_sender_avatar && self.settings.avatars {
             m.sender_id.and_then(|id| self.avatars.get(&id).cloned())
         } else {
@@ -1726,16 +1789,16 @@ impl App {
             time: format::time(m.date).into(),
             outgoing: m.outgoing,
             ticks,
-            sender: if group_incoming && !joined {
-                m.sender_name.clone().into()
+            sender: if sender_slot && !joined {
+                sender_name.as_str().into()
             } else {
                 SharedString::new()
             },
             sender_color: format::name_color(sender_id),
-            sender_slot: group_incoming,
+            sender_slot,
             show_sender_avatar,
             sender_initial: if show_sender_avatar {
-                format::initial(&m.sender_name).into()
+                format::initial(sender_name).into()
             } else {
                 SharedString::new()
             },
@@ -1822,7 +1885,11 @@ impl App {
         // album arrives one message at a time and its bubble grows).
         let same_album = row.grouped_id.is_some()
             && self.messages.last().is_some_and(|last| last.grouped_id == row.grouped_id);
-        let stick = self.ui.upgrade().is_some_and(|ui| ui.get_stick_bottom()) || row.outgoing || same_album;
+        let stick = self.ui.upgrade().is_some_and(|ui| ui.get_stick_bottom())
+            || row.outgoing || (same_album && !self.settings.horizontal);
+        if !row.outgoing && !same_album && let Some(ui) = self.ui.upgrade() {
+            ui.invoke_arrive(row.id);
+        }
         self.messages.push(row);
         let index = self.messages.len() - 1;
         self.message_model.push(self.item(index));

@@ -90,6 +90,10 @@ export struct SearchHit {
 }
 
 // A chat folder tab above the list.
+export struct FolderOptions {
+    current: bool, contacts: bool, others: bool, groups: bool, channels: bool, bots: bool,
+}
+
 export struct FolderTab {
     title: string,
     unread: int,
@@ -317,6 +321,17 @@ export global Theme {
     in-out property <string> family: "Open Sans";
     in-out property <bool> can-pick-font;
     in-out property <bool> motion: true;
+    in-out property <bool> flat;
+    in-out property <bool> horizontal;
+    // Session-only: never serialize the potato switches.
+    in-out property <bool> rainbow;
+    in-out property <bool> chaos;
+    in-out property <float> phase;
+    in-out property <int> arrival-id;
+    in-out property <float> arrival;
+    public pure function ink(id: int, normal: color) -> color {
+        return root.rainbow ? Colors.hsv(mod(root.phase + mod(abs(id), 12) * 30, 360), root.light ? 88% : 54%, root.light ? 48% : 100%) : normal;
+    }
     out property <duration> transition-time: root.motion ? 130ms : 0ms;
     callback pick-accent(int);
     callback pick-font(bool);
@@ -539,6 +554,9 @@ component DialogRow inherits Rectangle {
     property <color> soft: root.item.active ? #ffffffbf : Theme.dim;
 
     HorizontalLayout {
+        x: Theme.chaos ? 9px * sin(Theme.phase * 3deg + root.y / 1px * 1deg) : 0px;
+        y: Theme.chaos ? 6px * cos(Theme.phase * 4deg + root.y / 1px * 1deg) : 0px;
+        width: parent.width; height: parent.height;
         padding-left: 10px;
         padding-right: 10px;
         spacing: 12px;
@@ -575,7 +593,7 @@ component DialogRow inherits Rectangle {
                 spacing: 8px;
                 Text {
                     text: root.item.title;
-                    color: root.item.active ? Theme.active-text : Theme.text;
+                    color: root.item.active ? Theme.active-text : Theme.ink(root.item.unread, Theme.text);
                     font-weight: 600;
                     font-size: 15px * Theme.scale;
                     overflow: elide;
@@ -1016,7 +1034,7 @@ component Meta inherits HorizontalLayout {
     in property <bool> on-media;
     alignment: end;
     spacing: 3px;
-    property <color> tint: root.on-media ? white : root.m.outgoing ? #ffffff99 : Theme.dim;
+    property <color> tint: root.on-media ? white : root.m.outgoing && !Theme.flat ? #ffffff99 : Theme.dim;
     Text {
         text: (root.m.edited ? @tr("edited ") : "") + root.m.time;
         color: root.tint;
@@ -1185,7 +1203,7 @@ component MediaBox inherits Rectangle {
                 }
             }
             scroll-event(event) => {
-                root.wheel(event.delta-y);
+                root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
                 accept
             }
         }
@@ -1223,7 +1241,7 @@ component FileRow inherits Rectangle {
             }
         }
         scroll-event(event) => {
-            root.wheel(event.delta-y);
+            root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
             accept
         }
     }
@@ -1324,8 +1342,8 @@ component TrackRow inherits Rectangle {
     property <bool> dragging: false;
     property <float> scrub: 0;
     property <float> shown-progress: root.dragging ? root.scrub : root.active ? Player.progress : 0;
-    property <color> base: root.m.outgoing ? #ffffff59 : #7f91a466;
-    property <color> lit: root.m.outgoing ? #ffffff : Theme.accent;
+    property <color> base: root.m.outgoing && !Theme.flat ? #ffffff59 : #7f91a466;
+    property <color> lit: root.m.outgoing && !Theme.flat ? #ffffff : Theme.accent;
     property <length> bar-w: 180px;
     // Round button
     Rectangle {
@@ -1334,7 +1352,7 @@ component TrackRow inherits Rectangle {
         width: 40px;
         height: 40px;
         border-radius: 20px;
-        background: root.m.outgoing ? #ffffff : Theme.accent;
+        background: root.m.outgoing && !Theme.flat ? #ffffff : Theme.accent;
         if !root.running: Path {
             x: 11px;
             y: 10px;
@@ -1343,7 +1361,7 @@ component TrackRow inherits Rectangle {
             viewbox-width: 24;
             viewbox-height: 24;
             commands: "M7 4 L20 12 L7 20 Z";
-            fill: root.m.outgoing ? Theme.bubble-out : Theme.accent-text;
+            fill: root.m.outgoing && !Theme.flat ? Theme.bubble-out : Theme.accent-text;
         }
         if root.running: Path {
             x: 11px;
@@ -1353,7 +1371,7 @@ component TrackRow inherits Rectangle {
             viewbox-width: 24;
             viewbox-height: 24;
             commands: "M6 4 L10 4 L10 20 L6 20 Z M14 4 L18 4 L18 20 L14 20 Z";
-            fill: root.m.outgoing ? Theme.bubble-out : Theme.accent-text;
+            fill: root.m.outgoing && !Theme.flat ? Theme.bubble-out : Theme.accent-text;
         }
         TouchArea {
             mouse-cursor: pointer;
@@ -1370,7 +1388,7 @@ component TrackRow inherits Rectangle {
                 }
             }
             scroll-event(event) => {
-                root.wheel(event.delta-y);
+                root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
                 accept
             }
         }
@@ -1450,7 +1468,7 @@ component TrackRow inherits Rectangle {
         x: 50px;
         y: 29px;
         text: root.active ? Player.elapsed + (Player.state == 1 ? "" : " / " + root.m.track-total) : root.m.track-total;
-        color: root.m.outgoing ? #ffffff99 : Theme.dim;
+        color: root.m.outgoing && !Theme.flat ? #ffffff99 : Theme.dim;
         font-size: 12px;
     }
     // Seek area over the bar
@@ -1481,7 +1499,7 @@ component TrackRow inherits Rectangle {
             }
         }
         scroll-event(event) => {
-            root.wheel(event.delta-y);
+            root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
             accept
         }
     }
@@ -1535,11 +1553,16 @@ component MessageView inherits VerticalLayout {
             max-width: root.max-bubble;
         }
     }
+    property <float> enter: Theme.arrival-id == root.m.id && Theme.motion ? Theme.arrival : 0;
+    property <length> drift: Theme.chaos ? 14px * sin(Theme.phase * 3deg + mod(root.m.id, 36) * 70deg) : 0px;
+    property <color> ink: Theme.ink(root.m.id, root.m.outgoing && !Theme.flat ? Theme.text-out : Theme.text);
     if !root.m.service && !root.m.hidden: HorizontalLayout {
-        alignment: root.m.outgoing ? end : start;
+        alignment: root.m.outgoing && !Theme.flat ? end : start;
+        padding-left: root.drift + 16px * root.enter * root.enter;
+        padding-right: -root.drift - 16px * root.enter * root.enter;
         spacing: 8px;
         if root.m.sender-slot: VerticalLayout {
-            alignment: end;
+            alignment: Theme.flat ? start : end;
             width: 28px;
             if root.m.show-sender-avatar: Avatar {
                 size: 28px;
@@ -1577,7 +1600,7 @@ component MessageView inherits VerticalLayout {
             property <bool> inline: !root.m.multiline && root.m.text != "" && measure.preferred-width + self.meta-w <= self.max-text;
             property <length> content: max(self.inline ? measure.preferred-width + self.meta-w : min(measure.preferred-width, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
             width: self.has-media ? self.mw + 2 * self.mpad : self.wide ? root.max-bubble : min(root.max-bubble, self.content + 2 * self.pad-x + 1px);
-            background: self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
+            background: Theme.flat || self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
             border-top-left-radius: 18px;
             border-top-right-radius: 18px;
             border-bottom-left-radius: root.m.tail && !root.m.outgoing ? 6px : 18px;
@@ -1648,7 +1671,7 @@ component MessageView inherits VerticalLayout {
                     if (event.modifiers.control) {
                         root.zoom(event.delta-y);
                     } else {
-                        root.wheel(event.delta-y);
+                        root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
                     }
                     accept
                 }
@@ -1659,7 +1682,7 @@ component MessageView inherits VerticalLayout {
                 y: 6px;
                 width: parent.width - 2 * bubble.pad-x;
                 text: root.m.sender;
-                color: root.m.sender-color;
+                color: Theme.flat && Theme.light ? Theme.accent : root.m.sender-color;
                 font-size: 13px * Theme.scale;
                 font-weight: 600;
                 overflow: elide;
@@ -1699,7 +1722,7 @@ component MessageView inherits VerticalLayout {
                 // layout's spacing and leaves a gap above the text.
                 if root.m.sender != "" && !bubble.has-media: Text {
                     text: root.m.sender;
-                    color: root.m.sender-color;
+                    color: Theme.flat && Theme.light ? Theme.accent : root.m.sender-color;
                     font-size: 13px * Theme.scale;
                     font-weight: 600;
                 }
@@ -1720,20 +1743,20 @@ component MessageView inherits VerticalLayout {
                 if root.m.reply: Rectangle {
                     height: 40px * Theme.scale;
                     border-radius: 4px;
-                    background: root.m.outgoing ? #ffffff1f : #6ab3f31a;
+                    background: root.m.outgoing && !Theme.flat ? #ffffff1f : #6ab3f31a;
                     clip: true;
                     Rectangle {
                         x: 0;
                         width: 3px;
                         height: parent.height;
-                        background: root.m.outgoing ? #ffffff : Theme.accent;
+                        background: root.m.outgoing && !Theme.flat ? #ffffff : Theme.accent;
                     }
                     Text {
                         x: 10px;
                         y: 3px * Theme.scale;
                         width: parent.width - 16px;
                         text: root.m.reply-who;
-                        color: root.m.outgoing ? #ffffff : Theme.accent;
+                        color: root.m.outgoing && !Theme.flat ? #ffffff : Theme.accent;
                         font-size: 13px * Theme.scale;
                         font-weight: 600;
                         overflow: elide;
@@ -1743,7 +1766,7 @@ component MessageView inherits VerticalLayout {
                         y: 21px * Theme.scale;
                         width: parent.width - 16px;
                         text: root.m.reply-text;
-                        color: root.m.outgoing ? Theme.text-out : Theme.text;
+                        color: root.ink;
                         font-size: 13px * Theme.scale;
                         overflow: elide;
                     }
@@ -1762,14 +1785,14 @@ component MessageView inherits VerticalLayout {
                             }
                         }
                         scroll-event(event) => {
-                            root.wheel(event.delta-y);
+                            root.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
                             accept
                         }
                     }
                 }
                 for f in root.m.files: FileRow {
                     f: f;
-                    outgoing: root.m.outgoing;
+                    outgoing: root.m.outgoing && !Theme.flat;
                     select-mode: root.select-mode;
                     pick => {
                         root.pick(root.m.id);
@@ -1794,7 +1817,7 @@ component MessageView inherits VerticalLayout {
                     }
                     wrap: word-wrap;
                     text: root.m.media;
-                    color: root.m.outgoing ? #a9d4ff : Theme.accent;
+                    color: root.m.outgoing && !Theme.flat ? #a9d4ff : Theme.accent;
                     font-size: 14px * Theme.scale;
                 }
 
@@ -1804,7 +1827,7 @@ component MessageView inherits VerticalLayout {
                         text: root.m.text;
                         read-only: true;
                         single-line: true;
-                        color: root.m.outgoing ? Theme.text-out : Theme.text;
+                        color: root.ink;
                         font-size: 15.5px * Theme.scale;
                         selection-background-color: #4a7bb7;
                         selection-foreground-color: white;
@@ -1814,14 +1837,14 @@ component MessageView inherits VerticalLayout {
                     }
                     if !root.selecting && !root.m.linked: Text {
                         text: root.m.text;
-                        color: root.m.outgoing ? Theme.text-out : Theme.text;
+                        color: root.ink;
                         font-size: 15.5px * Theme.scale;
                     }
                     if !root.selecting && root.m.linked: StyledText {
                         text: root.m.rich;
-                        default-color: root.m.outgoing ? Theme.text-out : Theme.text;
+                        default-color: root.ink;
                         default-font-size: 15.5px * Theme.scale;
-                        link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                        link-color: root.m.outgoing && !Theme.flat ? #cfe7ff : Theme.accent;
                         link-clicked(link) => {
                             if (!root.select-mode) {
                                 root.open-link(link);
@@ -1842,7 +1865,7 @@ component MessageView inherits VerticalLayout {
                     read-only: true;
                     single-line: false;
                     wrap: word-wrap;
-                    color: root.m.outgoing ? Theme.text-out : Theme.text;
+                    color: root.ink;
                     font-size: 15.5px * Theme.scale;
                     selection-background-color: #4a7bb7;
                     selection-foreground-color: white;
@@ -1853,14 +1876,14 @@ component MessageView inherits VerticalLayout {
                 if !bubble.inline && root.m.text != "" && !root.selecting && !root.m.linked: Text {
                     text: root.m.text;
                     wrap: word-wrap;
-                    color: root.m.outgoing ? Theme.text-out : Theme.text;
+                    color: root.ink;
                     font-size: 15.5px * Theme.scale;
                 }
                 if !bubble.inline && root.m.text != "" && !root.selecting && root.m.linked: StyledText {
                     text: root.m.rich;
-                    default-color: root.m.outgoing ? Theme.text-out : Theme.text;
+                    default-color: root.ink;
                     default-font-size: 15.5px * Theme.scale;
-                    link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                    link-color: root.m.outgoing && !Theme.flat ? #cfe7ff : Theme.accent;
                     link-clicked(link) => {
                         if (!root.select-mode) {
                             root.open-link(link);
@@ -1890,7 +1913,7 @@ component MessageView inherits VerticalLayout {
                             width: parent.width - 16px;
                             height: parent.height;
                             text: b.link ? b.text + " ↗" : b.text;
-                            color: root.m.outgoing ? Theme.text-out : Theme.accent;
+                            color: root.m.outgoing && !Theme.flat ? Theme.text-out : Theme.accent;
                             font-size: 14px * Theme.scale;
                             font-weight: 600;
                             horizontal-alignment: center;
@@ -1923,7 +1946,7 @@ component MessageView inherits VerticalLayout {
                 }
                 if root.m.reactions.length > 0: Reactions {
                     rows: root.m.reactions;
-                    outgoing: root.m.outgoing;
+                    outgoing: root.m.outgoing && !Theme.flat;
                     react(message, key) => {
                         root.react(message, key);
                     }
@@ -2787,6 +2810,7 @@ component SettingsCard inherits Rectangle {
 }
 
 component SettingsPanel inherits Rectangle {
+    private property <int> taps;
     in-out property <string> page: "main";
     // "Язык": the current choice
     in property <string> language-label;
@@ -3268,16 +3292,40 @@ component SettingsPanel inherits Rectangle {
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
-                    Text {
-                        text: "Pitergram " + root.version;
-                        color: Theme.text;
-                        font-size: 16px;
-                        font-weight: 600;
-                        height: 22px;
+                    Rectangle {
+                        height: 28px;
+                        Text {
+                            text: "Pitergram " + root.version + (root.taps > 0 ? "  🥔" : "");
+                            color: Theme.ink(0, Theme.text);
+                            font-size: 16px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.taps = min(3, root.taps + 1); }
+                        }
+                    }
+                    if root.taps >= 3 || Theme.rainbow || Theme.chaos: VerticalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: (Theme.rainbow ? "✓ " : "") + @tr("Rainbow text");
+                            kind: Theme.rainbow ? "primary" : "ghost";
+                            clicked => { Theme.rainbow = !Theme.rainbow; }
+                        }
+                        Button {
+                            text: (Theme.chaos ? "✓ " : "") + @tr("Potato turbulence");
+                            kind: Theme.chaos ? "primary" : "ghost";
+                            clicked => { Theme.chaos = !Theme.chaos; }
+                        }
+                        Text {
+                            text: @tr("Esc turns both off. Restart and the potatoes go back to sleep.");
+                            color: Theme.dim; font-size: 13px; wrap: word-wrap;
+                        }
                     }
 
                     Text {
-                        text: @tr("A lightweight Telegram client in Rust.");
+                        text: @tr("A little Telegram client with a soft spot for potatoes.");
                         color: Theme.dim;
                         font-size: 14px;
                         height: 20px;
@@ -3537,6 +3585,14 @@ export component AppWindow inherits Window {
     // The list shows the main chats (the archive row belongs to it)
     in property <bool> folder-all: true;
     callback pick-folder(int);
+    in-out property <bool> folders-open;
+    in property <bool> folders-busy;
+    in-out property <int> folder-index: -1;
+    in-out property <string> folder-name;
+    in property <bool> folder-member;
+    callback manage-folders();
+    callback edit-folder(int);
+    callback folder-action(string, FolderOptions);
 
     // Unsent text of the open chat; Rust keeps it per chat
     in-out property <length> composer-max-height: 140px;
@@ -3647,6 +3703,7 @@ export component AppWindow inherits Window {
 
     // Confirmation for destructive actions
     in-out property <bool> confirm-open;
+    in-out property <bool> confirm-locked;
     in property <string> confirm-title;
     in property <string> confirm-text;
     in property <string> confirm-ok;
@@ -3714,6 +3771,31 @@ export component AppWindow inherits Window {
     }
     public function scroll-dialogs-top() {
         dialog-list.content-y = 0;
+    }
+    private property <float> entering;
+    private property <float> typing-pulse;
+    public function arrive(id: int) {
+        Theme.arrival-id = id;
+        Theme.arrival = Theme.motion ? 1 : 0;
+    }
+    public function chat-transition() {
+        Theme.arrival = 0;
+        root.typing-pulse = 0;
+        root.entering = Theme.motion ? 1 : 0;
+    }
+    Timer {
+        interval: 20ms;
+        running: root.entering > 0 || root.typing-pulse > 0 || Theme.arrival > 0;
+        triggered => {
+            root.entering = max(0, root.entering - 0.12);
+            root.typing-pulse = max(0, root.typing-pulse - 0.14);
+            Theme.arrival = max(0, Theme.arrival - 0.10);
+        }
+    }
+    Timer {
+        interval: 50ms;
+        running: root.stage == "ready" && (Theme.chaos || Theme.rainbow);
+        triggered => { Theme.phase = mod(Theme.phase + 4, 360); }
     }
     public function focus-composer() {
         composer.focus();
@@ -3995,6 +4077,7 @@ export component AppWindow inherits Window {
                 root.lock-now();
                 return accept;
             }
+            if (root.folders-open && event.text != Key.Escape) { return reject; }
             // Ctrl+V of pictures or files from the clipboard (text pastes as usual).
             if ((event.text == "v" || event.text == "V") && (event.modifiers.control || event.modifiers.meta) && root.paste-files()) {
                 return accept;
@@ -4015,6 +4098,11 @@ export component AppWindow inherits Window {
                 root.edit-last();
                 return accept;
             }
+            if (event.text == Key.Escape && (Theme.chaos || Theme.rainbow)) {
+                Theme.chaos = false;
+                Theme.rainbow = false;
+                return accept;
+            }
             if (event.text != Key.Escape) {
                 return reject;
             }
@@ -4030,6 +4118,8 @@ export component AppWindow inherits Window {
                 root.proxy-open = false;
             } else if (root.confirm-open) {
                 root.confirm-done(false);
+            } else if (root.folders-open) {
+                root.folders-open = false;
             } else if (root.forward-open) {
                 root.forward-open = false;
             } else if (root.contacts-open) {
@@ -4112,6 +4202,7 @@ export component AppWindow inherits Window {
         }
         forgot-passcode => {
             root.forgot-passcode();
+            root.confirm-locked = true;
         }
         change-keys => {
             root.change-keys();
@@ -4392,7 +4483,7 @@ export component AppWindow inherits Window {
             // Whatever the chat holds, it never pushes the window wider than
             // it is (that shoved the chat list off the left edge).
             min-width: 0px;
-            background: @linear-gradient(180deg, Theme.chat-top 0%, Theme.chat-bottom 100%);
+            background: Theme.flat ? Theme.bg : @linear-gradient(180deg, Theme.chat-top 0%, Theme.chat-bottom 100%);
             clip: true;
             // No radial glows as in the WebView's --chat-bg: the software
             // renderer computes gradients per pixel on every frame, and the two
@@ -4400,6 +4491,7 @@ export component AppWindow inherits Window {
             Image {
                 width: parent.width;
                 height: parent.height;
+                visible: !Theme.flat;
                 source: @image-url("pattern.svg");
                 colorize: Theme.pattern-tint;
                 horizontal-tiling: repeat;
@@ -4419,7 +4511,7 @@ export component AppWindow inherits Window {
                 visible: root.chat-open;
                 // Pinned to the left edge: with a width of its own and no x,
                 // Slint would centre it in the pane.
-                x: 0;
+                x: (Theme.motion ? 22px * root.entering * root.entering : 0px) + (Theme.chaos ? 9px * sin(Theme.phase * 2deg) : 0px);
                 width: parent.width - (root.info-open && root.info-docked ? root.info-width : 0px);
                 Rectangle {
                     height: 52px;
@@ -4972,17 +5064,28 @@ export component AppWindow inherits Window {
                         // bound, since the content height depends on the
                         // list's own height.
                         property <length> lift;
-                        property <length> room: parent.height;
+                        property <bool> sideways: Theme.horizontal;
+                        changed sideways => {
+                            self.lift = self.sideways || self.content-height <= 0px ? 0px : max(0px, self.room - self.content-height);
+                            root.wheel-pending = 0px;
+                            if (root.stick-bottom) { root.scroll-to-bottom(); }
+                        }
+                        // Keep ListView's virtual rows and anchors. One vertical screen
+                        // maps to one horizontal screen, without rotating any text.
+                        property <length> room: max(1px, parent.height - (self.sideways ? 52px : 0px));
+                        property <length> card-width: min(440px, max(1px, self.visible-width));
+                        property <length> pitch: self.room * (self.card-width / max(1px, self.visible-width));
+                        vertical-scrollbar-policy: self.sideways ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
                         y: self.lift;
                         width: parent.width;
                         height: self.room - self.lift;
                         // An empty list is never lifted: at zero height it would
                         // create no rows and stay empty.
                         changed content-height => {
-                            self.lift = self.content-height > 0 ? max(0px, self.room - self.content-height) : 0;
+                            self.lift = !self.sideways && self.content-height > 0 ? max(0px, self.room - self.content-height) : 0;
                         }
                         changed room => {
-                            self.lift = self.content-height > 0 ? max(0px, self.room - self.content-height) : 0;
+                            self.lift = !self.sideways && self.content-height > 0 ? max(0px, self.room - self.content-height) : 0;
                             if (root.stick-bottom) {
                                 root.scroll-to-bottom();
                             }
@@ -4998,7 +5101,7 @@ export component AppWindow inherits Window {
                         }
                         // On a wide window the conversation stays a readable
                         // column in the middle, as in Telegram Desktop.
-                        property <length> column-width: min(Theme.column, self.visible-width);
+                        property <length> column-width: self.sideways ? self.card-width : min(Theme.column, self.visible-width);
                         // The widest bubble; Rust wraps reaction chips to it.
                         property <length> bubble-max: min(520px, (self.column-width - 32px) * 0.74);
                         init => {
@@ -5007,11 +5110,10 @@ export component AppWindow inherits Window {
                         changed bubble-max => {
                             root.reaction-width(self.bubble-max);
                         }
-                        property <length> side: (self.visible-width - self.column-width) / 2 + 16px;
+                        property <length> side: self.sideways ? 16px : (self.visible-width - self.column-width) / 2 + 16px;
                         for m[index] in root.messages: rowbox := Rectangle {
-                            height: row.preferred-height;
-                            // A picked row is tinted across the whole width, as in Telegram.
-                            background: m.selected ? #2b527866 : root.highlight-id == m.id ? #5ea5e84d : transparent;
+                            height: Theme.horizontal ? (m.hidden ? 0px : history.pitch) : row.preferred-height;
+                            property <length> offset: self.absolute-position.y - history.absolute-position.y;
                             // The message jumped to: centre it once it exists
                             // (the first aim is only an estimate).
                             Timer {
@@ -5020,8 +5122,8 @@ export component AppWindow inherits Window {
                                 triggered => {
                                     root.jump-seen = true;
                                     let lowest = min(0px, history.visible-height - history.content-height);
-                                    let aim = rowbox.height >= history.visible-height ? 8px : (history.visible-height - rowbox.height) / 2;
-                                    let diff = history.absolute-position.y + aim - rowbox.absolute-position.y;
+                                    let aim = !Theme.horizontal && rowbox.height >= history.visible-height ? 8px : (history.visible-height - rowbox.height) / 2;
+                                    let diff = aim - rowbox.offset;
                                     if (abs(diff) < 2px) {
                                         root.jump-calm += 1;
                                     } else {
@@ -5031,86 +5133,133 @@ export component AppWindow inherits Window {
                                     root.jump-frames = root.jump-calm >= 6 ? 0 : root.jump-frames - 1;
                                 }
                             }
-                            // The wheel over a row scrolls smoothly (see smooth-scroll).
-                            TouchArea {
-                                clicked => {
-                                    if (root.select-mode && !m.hidden) {
-                                        root.pick-message(m.id);
-                                    }
-                                }
-                                scroll-event(event) => {
-                                    if (event.modifiers.control) {
-                                        root.zoom-ui(event.delta-y);
+                            card := Rectangle {
+                                x: Theme.horizontal ? rowbox.offset * (history.card-width / history.pitch) : 0px;
+                                y: Theme.horizontal ? -rowbox.offset : 0px;
+                                width: Theme.horizontal ? history.card-width : rowbox.width;
+                                height: Theme.horizontal ? history.room : rowbox.height;
+                                visible: !Theme.horizontal || !m.hidden;
+                                clip: Theme.horizontal;
+                                background: m.selected ? #2b527866 : root.highlight-id == m.id ? #5ea5e84d : transparent;
+                                // Read tall posts first, then wheel into the next card.
+                                property <length> pan;
+                                property <length> limit: min(0px, self.height - row.preferred-height);
+                                changed limit => { self.pan = max(self.limit, self.pan); }
+                                function wheel(dy: length) {
+                                    let next = max(card.limit, min(0px, card.pan + dy));
+                                    if (Theme.horizontal && next != card.pan) {
+                                        root.settle-frames = 0;
+                                        root.wheel-pending = 0px;
+                                        root.stick-bottom = false;
+                                        card.pan = next;
                                     } else {
-                                        root.smooth-scroll(event.delta-y);
-                                    }
-                                    accept
-                                }
-                            }
-                            row := HorizontalLayout {
-                                width: parent.width;
-                                padding-left: history.side;
-                                padding-right: history.side;
-                                padding-top: index == 0 ? 10px : 0;
-                                padding-bottom: index == root.messages.length - 1 ? 12px : 0;
-                                MessageView {
-                                    m: m;
-                                    max-bubble: min(520px, (history.column-width - 32px) * 0.74);
-                                    context(x, y) => {
-                                        root.message-menu(m.id, x, y);
-                                    }
-                                    wheel(dy) => {
                                         root.smooth-scroll(dy);
                                     }
-                                    zoom(dy) => {
-                                        root.zoom-ui(dy);
+                                }
+                                // The wheel over a row scrolls smoothly (see smooth-scroll).
+                                TouchArea {
+                                    clicked => {
+                                        if (root.select-mode && !m.hidden) {
+                                            root.pick-message(m.id);
+                                        }
                                     }
-                                    selecting: root.selecting-id == m.id;
-                                    stop-select => {
-                                        root.selecting-id = -1;
+                                    scroll-event(event) => {
+                                        if (event.modifiers.control) {
+                                            root.zoom-ui(event.delta-y);
+                                        } else {
+                                            card.wheel(event.delta-y + (Theme.horizontal ? event.delta-x : 0px));
+                                        }
+                                        accept
                                     }
-                                    want-picture(id) => {
-                                        root.want-picture(id);
-                                    }
-                                    open-picture(id) => {
-                                        root.open-picture(id);
-                                    }
-                                    file-click(id) => {
-                                        root.file-click(id);
-                                    }
-                                    open-link(link) => {
-                                        root.open-link(link);
-                                    }
-                                    open-reply(id) => {
-                                        root.open-reply(id);
-                                    }
-                                    press-button(id, r, c) => {
-                                        root.press-button(id, r, c);
-                                    }
-                                    open-discussion(id) => {
-                                        root.open-discussion(id);
-                                    }
-                                    react(message, key) => {
-                                        root.react(message, key);
-                                    }
-                                    want-emoji(id) => {
-                                        root.want-emoji(id);
-                                    }
-                                    want-sender-avatar(id) => {
-                                        root.want-sender-avatar(id);
-                                    }
-                                    reveal-spoiler(id) => {
-                                        root.reveal-spoiler(id);
-                                    }
-                                    select-mode: root.select-mode;
-                                    pick(id) => {
-                                        root.pick-message(id);
+                                }
+                                row := HorizontalLayout {
+                                    y: Theme.horizontal ? card.pan : 0px;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    padding-left: history.side;
+                                    padding-right: history.side;
+                                    padding-top: Theme.horizontal || index == 0 ? 10px : 0;
+                                    padding-bottom: Theme.horizontal || index == root.messages.length - 1 ? 12px : 0;
+                                    MessageView {
+                                        m: m;
+                                        max-bubble: min(520px, (history.column-width - 32px) * 0.74);
+                                        context(x, y) => {
+                                            root.message-menu(m.id, x, y);
+                                        }
+                                        wheel(dy) => {
+                                            card.wheel(dy);
+                                        }
+                                        zoom(dy) => {
+                                            root.zoom-ui(dy);
+                                        }
+                                        selecting: root.selecting-id == m.id;
+                                        stop-select => {
+                                            root.selecting-id = -1;
+                                        }
+                                        want-picture(id) => {
+                                            root.want-picture(id);
+                                        }
+                                        open-picture(id) => {
+                                            root.open-picture(id);
+                                        }
+                                        file-click(id) => {
+                                            root.file-click(id);
+                                        }
+                                        open-link(link) => {
+                                            root.open-link(link);
+                                        }
+                                        open-reply(id) => {
+                                            root.open-reply(id);
+                                        }
+                                        press-button(id, r, c) => {
+                                            root.press-button(id, r, c);
+                                        }
+                                        open-discussion(id) => {
+                                            root.open-discussion(id);
+                                        }
+                                        react(message, key) => {
+                                            root.react(message, key);
+                                        }
+                                        want-emoji(id) => {
+                                            root.want-emoji(id);
+                                        }
+                                        want-sender-avatar(id) => {
+                                            root.want-sender-avatar(id);
+                                        }
+                                        reveal-spoiler(id) => {
+                                            root.reveal-spoiler(id);
+                                        }
+                                        select-mode: root.select-mode;
+                                        pick(id) => {
+                                            root.pick-message(id);
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
+                    if Theme.horizontal: HorizontalLayout {
+                        x: (parent.width - self.width) / 2;
+                        y: history.room + 4px;
+                        width: 108px;
+                        height: 40px;
+                        spacing: 8px;
+                        Button {
+                            kind: "ghost";
+                            accessible-role: button;
+                            accessible-label: "←";
+                            StrokeIcon { commands: "M20 12H4M11 5l-7 7 7 7"; tint: Theme.text; }
+                            clicked => { root.smooth-scroll(history.pitch); }
+                        }
+                        Button {
+                            kind: "ghost";
+                            accessible-role: button;
+                            accessible-label: "→";
+                            StrokeIcon { commands: "M4 12h16M13 5l7 7-7 7"; tint: Theme.text; }
+                            clicked => { root.smooth-scroll(-history.pitch); }
+                        }
+                    }
                     if !root.stick-bottom || root.detached: Rectangle {
                         x: parent.width - 56px;
                         y: parent.height - 52px;
@@ -5131,7 +5280,7 @@ export component AppWindow inherits Window {
                         }
                         StrokeIcon {
                             stroke-width: 2px;
-                            commands: "M6 9l6 6 6-6";
+                            commands: Theme.horizontal ? "M5 6l6 6-6 6M12 6l6 6-6 6" : "M6 9l6 6 6-6";
                         }
                     }
                 }
@@ -5483,6 +5632,7 @@ export component AppWindow inherits Window {
                                             if (self.text == "") {
                                                 composer-scroll.content-y = 0px;
                                             }
+                                            root.typing-pulse = Theme.motion ? 1 : 0;
                                             root.composer-changed(self.text);
                                         }
                                         cursor-position-changed(cursor-pos) => {
@@ -5576,7 +5726,8 @@ export component AppWindow inherits Window {
                                 height: 40px;
                                 border-radius: 20px;
                                 property <bool> ready: composer.text != "";
-                                background: send-touch.has-hover && self.ready ? #74b3ee : Theme.accent;
+                                background: send-touch.has-hover && self.ready ? Theme.accent.brighter(8%) : Theme.accent;
+                                animate opacity { duration: Theme.transition-time; }
                                 opacity: self.ready ? 1 : 0.5;
                                 send-touch := TouchArea {
                                     enabled: parent.ready;
@@ -5586,7 +5737,8 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Icon {
-                                    x: 11px;
+                                    x: 11px + 4px * root.typing-pulse;
+                                    y: 10px - 3px * root.typing-pulse + (Theme.chaos ? 9px * cos(Theme.phase * 5deg) : 0px);
                                     size: 20px;
                                     tint: Theme.accent-text;
                                     commands: "M3 20.5v-7l10-1.5-10-1.5v-7L22 12 3 20.5z";
@@ -5972,6 +6124,16 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.drawer-open = false;
                     root.toggle-archive();
+                }
+            }
+
+            DrawerItem {
+                text: root.folders-busy ? @tr("Loading…") : @tr("Chat folders");
+                clicked => {
+                    if (!root.folders-busy) {
+                        root.drawer-open = false;
+                        root.manage-folders();
+                    }
                 }
             }
 
@@ -6420,8 +6582,85 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.stage == "ready" && root.folders-open: manager := Modal {
+        width: root.width;
+        height: root.height;
+        title: root.folder-index < 0 ? @tr("Chat folders") : root.folder-index == 0 ? @tr("New folder") : @tr("Edit folder");
+        close => { root.folders-open = false; }
+        private property <FolderOptions> options: { current: root.chat-open, contacts: false, others: false, groups: false, channels: false, bots: false };
+        if root.folder-index < 0: VerticalLayout {
+            spacing: 6px;
+            Button { text: @tr("New folder"); clicked => { root.edit-folder(0); } }
+            for tab[i] in root.folder-tabs: VerticalLayout {
+                if i > 0: Button { kind: "ghost"; text: tab.title; clicked => { root.edit-folder(i); } }
+            }
+        }
+        if root.folder-index >= 0: Field {
+            text <=> root.folder-name;
+            placeholder: @tr("Folder name");
+            init => { self.grab-focus(); }
+        }
+        if root.folder-index >= 0 && root.chat-open: Text {
+            text: root.chat-title;
+            color: Theme.dim;
+            overflow: elide;
+        }
+        if root.folder-index == 0: VerticalLayout {
+            spacing: 6px;
+            if root.chat-open: Button {
+                text: @tr("Include current chat");
+                kind: manager.options.current ? "primary" : "ghost";
+                clicked => { manager.options.current = !manager.options.current; }
+            }
+            Button {
+                text: @tr("Contacts");
+                kind: manager.options.contacts ? "primary" : "ghost";
+                clicked => { manager.options.contacts = !manager.options.contacts; }
+            }
+            Button {
+                text: @tr("Non-contacts");
+                kind: manager.options.others ? "primary" : "ghost";
+                clicked => { manager.options.others = !manager.options.others; }
+            }
+            Button {
+                text: @tr("Groups");
+                kind: manager.options.groups ? "primary" : "ghost";
+                clicked => { manager.options.groups = !manager.options.groups; }
+            }
+            Button {
+                text: @tr("Channels");
+                kind: manager.options.channels ? "primary" : "ghost";
+                clicked => { manager.options.channels = !manager.options.channels; }
+            }
+            Button {
+                text: @tr("Bots");
+                kind: manager.options.bots ? "primary" : "ghost";
+                clicked => { manager.options.bots = !manager.options.bots; }
+            }
+        }
+        if root.folder-index > 0 && root.chat-open: Button {
+            kind: "ghost";
+            text: root.folder-member ? @tr("Remove current chat") : @tr("Add current chat");
+            enabled: !root.folders-busy;
+            clicked => { root.folder-action("member", manager.options); }
+        }
+        if root.folder-index > 0 && !root.folders-busy: DangerButton {
+            text: @tr("Delete folder");
+            clicked => { root.folder-action("delete", manager.options); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: @tr("Cancel"); kind: "ghost"; clicked => { root.folders-open = false; } }
+            if root.folder-index >= 0: Button {
+                text: root.folder-index == 0 ? @tr("Create") : @tr("Rename");
+                enabled: !root.folders-busy && root.folder-name != "";
+                clicked => { root.folder-action(root.folder-index == 0 ? "create" : "rename", manager.options); }
+            }
+        }
+    }
+
     // ---- Confirmation
-    if root.confirm-open: Modal {
+    if root.confirm-open && (root.confirm-locked ? root.stage == "locked" : root.stage == "ready"): Modal {
         width: root.width;
         height: root.height;
         title: root.confirm-title;

@@ -4643,7 +4643,7 @@ dependencies = [
 
 [[package]]
 name = "oxigram-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "futures-util",
@@ -4666,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "oxigram-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "chrono",

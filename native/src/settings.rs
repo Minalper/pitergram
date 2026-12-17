@@ -57,6 +57,8 @@ pub struct Settings {
     pub light_theme: bool,
     pub accent: i32,
     pub animations: bool,
+    pub flat: bool,
+    pub horizontal: bool,
     pub font_family: String,
     /// "small", "normal" or "large" message text.
     #[serde(rename = "textSize")]
@@ -97,6 +99,8 @@ impl Default for Settings {
             light_theme: false,
             accent: 2,
             animations: true,
+            flat: false,
+            horizontal: false,
             font_family: if cfg!(windows) { "Segoe UI" } else { "Open Sans" }.into(),
             text_size: "normal".to_owned(),
             auto_update: true,
@@ -144,6 +148,8 @@ impl Settings {
             "customEmoji" => &mut self.custom_emoji,
             "prefetchChats" => &mut self.prefetch_chats,
             "animations" => &mut self.animations,
+            "flat" => &mut self.flat,
+            "horizontal" => &mut self.horizontal,
             "gpuRender" => &mut self.gpu_render,
             "muteAll" => &mut self.mute_all,
             "autostart" => &mut self.autostart,
@@ -162,7 +168,9 @@ impl Settings {
             ("autoplayGifs", tr!("Play GIFs and stickers"), tr!("Without this, they stay still until you open them. Works together with pictures.")),
             ("customEmoji", tr!("Custom emoji in reactions"), tr!("The pictures of such reactions; click to add the same one. Without this, a single ✨ with the total count. Works together with reactions.")),
             ("prefetchChats", tr!("Preload top chats"), tr!("The top ten chats open at once, without waiting for the network.")),
-            ("animations", tr!("Animations"), tr!("Smooth buttons, switches and chat selection.")),
+            ("flat", tr!("Discord-style feed"), tr!("Names and messages on the left, no bubbles.")),
+            ("horizontal", tr!("Sideways scrolling"), tr!("Turn the wheel to travel left and right through messages.")),
+            ("animations", tr!("Animations"), tr!("A little bounce when you type, switch chats or get a message.")),
             #[cfg(feature = "gpu")]
             ("gpuRender", tr!("GPU rendering"), tr!("Smoother scrolling and colour emoji, but the OpenGL driver adds about 75 MB of RAM. Applies after a restart.")),
             ("muteAll", tr!("Turn off all notifications"), tr!("System notifications about new messages are not shown.")),
@@ -188,7 +196,7 @@ impl Settings {
 fn group(key: &str) -> &'static str {
     match key {
         "muteAll" => "notifications",
-        "animations" | "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" => "general",
+        "flat" | "horizontal" | "animations" | "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" => "general",
         _ => "data",
     }
 }
@@ -292,9 +300,12 @@ pub fn wire(window: &AppWindow) {
             "muteAll" => crate::notify::set_mute_all(on),
             "autostart" => crate::autostart::set(on),
             "prefetchChats" if on => crate::prefetch_top(),
-            "animations" | "lightTheme" => {
+            "flat" | "horizontal" | "animations" | "lightTheme" => {
                 if let Some(ui) = ui() {
                     apply_look(&ui);
+                    if key == "flat" {
+                        with_app(|app| app.refresh_all_rows());
+                    }
                 }
             }
             // Custom emoji reactions: pictures, or one ✨ for all of them.
@@ -344,6 +355,8 @@ pub(crate) fn show_look(ui: &AppWindow, settings: Settings) {
     let theme = ui.global::<crate::Theme>();
     theme.set_light(settings.light_theme);
     theme.set_motion(settings.animations);
+    theme.set_flat(settings.flat);
+    theme.set_horizontal(settings.horizontal);
     theme.set_family(settings.font_family.into());
     let colors = palette::ACCENTS.map(|(day, night)| {
         slint::Color::from_argb_encoded(0xff000000 | if settings.light_theme { day } else { night })
@@ -450,6 +463,7 @@ mod tests {
         assert!(!loaded.prefetch_chats && !loaded.custom_emoji);
         assert!(!loaded.autoload_images && !loaded.autoplay_gifs);
         assert!(loaded.animations);
+        assert!(!loaded.flat && !loaded.horizontal);
         assert_eq!(loaded.accent, 2);
     }
 
@@ -461,6 +475,10 @@ mod tests {
         s.custom_emoji = true;
         s.accent = 3;
         s.animations = false;
+        s.flat = true;
+        s.horizontal = true;
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("rainbow") && !json.contains("chaos"));
         s.font_family = "Georgia".into();
         s.save_to(&dir);
         assert_eq!(Settings::load_from(&dir), s);
