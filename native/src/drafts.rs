@@ -17,6 +17,7 @@ const SAVE_AFTER: Duration = Duration::from_secs(1);
 struct Drafts {
     by_peer: HashMap<i64, String>,
     save_pending: bool,
+    save_failed: bool,
 }
 
 thread_local! {
@@ -109,20 +110,32 @@ pub fn forget_all() {
     DRAFTS.with(|drafts| drafts.borrow_mut().by_peer.clear());
 }
 
+pub fn prepare_switch() -> bool {
+    if crate::tg().passcode_on() {
+        // Protected drafts are intentionally RAM-only. Never export them to switch.
+        return DRAFTS.with(|d| d.borrow().by_peer.is_empty());
+    }
+    if DRAFTS.with(|d| {
+        let drafts = d.borrow();
+        drafts.save_pending || drafts.save_failed
+    }) {
+        write_now();
+    }
+    DRAFTS.with(|d| !d.borrow().save_failed)
+}
+
 fn write_now() {
     let Some(dir) = crate::settings::dir() else { return };
     if crate::tg().passcode_on() {
         return;
     }
-    let text = DRAFTS.with(|drafts| {
+    DRAFTS.with(|drafts| {
         let mut drafts = drafts.borrow_mut();
-        drafts.save_pending = false;
         let raw: HashMap<String, &String> = drafts.by_peer.iter().map(|(peer, text)| (peer.to_string(), text)).collect();
-        serde_json::to_string(&raw).ok()
+        let saved = serde_json::to_string(&raw).is_ok_and(|text| crate::accounts::replace(&dir.join(FILE), &text).is_ok());
+        drafts.save_pending = false;
+        drafts.save_failed = !saved;
     });
-    if let Some(text) = text {
-        let _ = std::fs::write(dir.join(FILE), text);
-    }
 }
 
 pub fn wire(window: &AppWindow) {

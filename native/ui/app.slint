@@ -2012,6 +2012,7 @@ component LoginCard inherits Rectangle {
     // The lock screen ("locked")
     callback unlock(string);
     callback forgot-passcode();
+    callback open-accounts();
     in property <string> phone;
     in property <string> hint;
     in property <string> error;
@@ -2047,6 +2048,12 @@ component LoginCard inherits Rectangle {
                         font-weight: 600;
                     }
 
+                    Button {
+                        kind: "link";
+                        text: @tr("Switch account");
+                        enabled: !root.busy || root.stage == "loading";
+                        clicked => { root.open-accounts(); }
+                    }
                     if root.stage == "loading": VerticalLayout {
                         spacing: 10px;
                         Text {
@@ -2810,7 +2817,6 @@ component SettingsCard inherits Rectangle {
 }
 
 component SettingsPanel inherits Rectangle {
-    private property <int> taps;
     in-out property <string> page: "main";
     // "Язык": the current choice
     in property <string> language-label;
@@ -2903,7 +2909,7 @@ component SettingsPanel inherits Rectangle {
             }
 
             Text {
-                text: root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
+                text: root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "fun" ? @tr("Fun") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 600;
@@ -2917,6 +2923,7 @@ component SettingsPanel inherits Rectangle {
         width: parent.width;
         height: parent.height - 56px;
         content-height: body.preferred-height;
+        content-width: self.width;
         interactive: false;
         TouchArea {
             width: parent.width;
@@ -2927,7 +2934,8 @@ component SettingsPanel inherits Rectangle {
             }
         }
         body := VerticalLayout {
-            width: parent.width;
+            x: 0;
+            width: flick.width;
             padding: 12px;
             spacing: 12px;
 
@@ -3022,6 +3030,12 @@ component SettingsPanel inherits Rectangle {
                     }
                 }
 
+                SettingsRow {
+                    label: @tr("Fun");
+                    tint: #e57e38;
+                    icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 14q4 5 8 0M9 9v1M15 9v1";
+                    clicked => { root.page = "fun"; }
+                }
                 SettingsRow {
                     label: @tr("About");
                     value: root.version;
@@ -3288,47 +3302,91 @@ component SettingsPanel inherits Rectangle {
                 }
             }
 
+            if root.page == "fun": SettingsCard {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Button {
+                        text: (Theme.rainbow ? "• " : "") + @tr("Rainbow text");
+                        kind: Theme.rainbow ? "primary" : "ghost";
+                        clicked => { Theme.rainbow = !Theme.rainbow; }
+                    }
+                    Button {
+                        text: (Theme.chaos ? "• " : "") + @tr("Potato turbulence");
+                        kind: Theme.chaos ? "primary" : "ghost";
+                        clicked => { Theme.chaos = !Theme.chaos; }
+                    }
+                    Text {
+                        text: @tr("Esc turns both off. Restart and the potatoes go back to sleep.");
+                        color: Theme.dim; font-size: 13px; wrap: word-wrap;
+                    }
+                }
+            }
             if root.page == "about": SettingsCard {
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
-                    Rectangle {
-                        height: 28px;
-                        Text {
-                            text: "Pitergram " + root.version + (root.taps > 0 ? "  🥔" : "");
-                            color: Theme.ink(0, Theme.text);
-                            font-size: 16px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.taps = min(3, root.taps + 1); }
-                        }
+                    Text {
+                        text: "Pitergram " + root.version;
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 600;
                     }
-                    if root.taps >= 3 || Theme.rainbow || Theme.chaos: VerticalLayout {
-                        spacing: 6px;
-                        Button {
-                            text: (Theme.rainbow ? "✓ " : "") + @tr("Rainbow text");
-                            kind: Theme.rainbow ? "primary" : "ghost";
-                            clicked => { Theme.rainbow = !Theme.rainbow; }
-                        }
-                        Button {
-                            text: (Theme.chaos ? "✓ " : "") + @tr("Potato turbulence");
-                            kind: Theme.chaos ? "primary" : "ghost";
-                            clicked => { Theme.chaos = !Theme.chaos; }
-                        }
-                        Text {
-                            text: @tr("Esc turns both off. Restart and the potatoes go back to sleep.");
-                            color: Theme.dim; font-size: 13px; wrap: word-wrap;
+                    Text {
+                        text: root.update-status != "" ? root.update-status : @tr("Updates");
+                        color: root.update-version != "" ? Theme.accent : Theme.dim;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+
+                    if root.update-busy && root.update-progress > 0: Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.input;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * max(0, min(1, root.update-progress));
+                            border-radius: 2px;
+                            background: Theme.accent;
                         }
                     }
 
+                    VerticalLayout {
+                        spacing: 8px;
+                        if root.update-version == "": Button {
+                            kind: "ghost";
+                            text: @tr("Check for updates");
+                            enabled: !root.update-busy;
+                            clicked => {
+                                root.update-check();
+                            }
+                        }
+                        if root.update-version != "": Button {
+                            text: @tr("Update");
+                            enabled: !root.update-busy;
+                            clicked => {
+                                root.update-install();
+                            }
+                        }
+                        if root.update-version != "": Button {
+                            kind: "ghost";
+                            text: @tr("What's new");
+                            clicked => {
+                                root.update-notes();
+                            }
+                        }
+                    }
+                }
+            }
+            if root.page == "about": SettingsCard {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
                     Text {
                         text: @tr("A little Telegram client with a soft spot for potatoes.");
                         color: Theme.dim;
                         font-size: 14px;
-                        height: 20px;
+                        wrap: word-wrap;
                     }
 
                     Text {
@@ -3336,14 +3394,13 @@ component SettingsPanel inherits Rectangle {
                         color: Theme.dim;
                         font-size: 14px;
                         wrap: word-wrap;
-                        height: 60px;
                     }
 
                     Text {
                         text: "github.com/Minalper/pitergram";
                         color: Theme.accent;
                         font-size: 14px;
-                        height: 20px;
+                        wrap: word-wrap;
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
@@ -3377,59 +3434,6 @@ component SettingsPanel inherits Rectangle {
                                 color: about-bug-touch.has-hover ? Theme.accent : Theme.dim;
                                 font-size: 13px;
                                 vertical-alignment: center;
-                            }
-                        }
-                    }
-
-
-                    // Updates: the check, then "Обновить" and "Что нового".
-                    Rectangle {
-                        height: 8px;
-                    }
-
-                    Text {
-                        text: root.update-status != "" ? root.update-status : @tr("Updates");
-                        color: root.update-version != "" ? Theme.accent : Theme.dim;
-                        font-size: 14px;
-                        height: 20px;
-                        overflow: elide;
-                    }
-
-                    if root.update-busy && root.update-progress > 0: Rectangle {
-                        height: 4px;
-                        border-radius: 2px;
-                        background: Theme.input;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * max(0, min(1, root.update-progress));
-                            border-radius: 2px;
-                            background: Theme.accent;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        height: 36px;
-                        if root.update-version == "": Button {
-                            kind: "ghost";
-                            text: @tr("Check for updates");
-                            enabled: !root.update-busy;
-                            clicked => {
-                                root.update-check();
-                            }
-                        }
-                        if root.update-version != "": Button {
-                            text: @tr("Update");
-                            enabled: !root.update-busy;
-                            clicked => {
-                                root.update-install();
-                            }
-                        }
-                        if root.update-version != "": Button {
-                            kind: "ghost";
-                            text: @tr("What's new");
-                            clicked => {
-                                root.update-notes();
                             }
                         }
                     }
@@ -3552,6 +3556,14 @@ export component AppWindow inherits Window {
     in property <bool> chat-open;
     in property <string> chat-title;
     in property <bool> voice-available;
+    in property <bool> note-available;
+    in property <bool> note-sending;
+    in property <string> note-state;
+    in property <int> note-seconds;
+    callback note-start();
+    callback note-stop();
+    callback note-send();
+    callback note-cancel();
     in property <bool> voice-incoming;
     in property <string> voice-id;
     in property <string> voice-status;
@@ -3599,6 +3611,15 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+
+    in property <bool> stories-open;
+    in property <[string]> stories-list;
+    in property <string> story-title;
+    in property <string> story-note;
+    in property <image> story-frame;
+    callback open-stories();
+    callback story-pick(int);
+    callback stories-back();
 
     // Contacts window
     in-out property <bool> contacts-open;
@@ -3673,6 +3694,9 @@ export component AppWindow inherits Window {
     callback bar-cancel();
 
     // Burger menu
+    in property <int> account-slot: 1;
+    in-out property <bool> accounts-open;
+    callback switch-account(int);
     in-out property <bool> drawer-open;
     in property <string> me-name;
     in property <string> me-phone;
@@ -3984,13 +4008,16 @@ export component AppWindow inherits Window {
     callback proxy-check();
     callback proxy-save();
     in-out property <bool> proxy-open;
+    in-out property <int> proxy-epoch;
     in-out property <bool> proxy-enabled;
     in-out property <string> proxy-kind: "socks5";
     in-out property <string> proxy-host;
     in-out property <string> proxy-port;
     in-out property <string> proxy-user;
     in-out property <string> proxy-pass;
-    in property <string> proxy-status;
+    in-out property <string> proxy-secret;
+    in-out property <string> proxy-previous-kind: "socks5";
+    in-out property <string> proxy-status;
     in property <bool> proxy-status-ok;
     in property <bool> proxy-busy;
     // "Выключен" / "SOCKS5 · host:port", in the settings
@@ -4077,6 +4104,17 @@ export component AppWindow inherits Window {
                 root.lock-now();
                 return accept;
             }
+            if (root.accounts-open) {
+                if (event.text == Key.Escape) { root.accounts-open = false; }
+                if (event.text == "1") { root.switch-account(1); }
+                if (event.text == "2") { root.switch-account(2); }
+                if (event.text == "3") { root.switch-account(3); }
+                return accept;
+            }
+            if (root.note-state != "") {
+                if (event.text == Key.Escape) { root.note-cancel(); }
+                return accept;
+            }
             if (root.folders-open && event.text != Key.Escape) { return reject; }
             // Ctrl+V of pictures or files from the clipboard (text pastes as usual).
             if ((event.text == "v" || event.text == "V") && (event.modifiers.control || event.modifiers.meta) && root.paste-files()) {
@@ -4106,7 +4144,9 @@ export component AppWindow inherits Window {
             if (event.text != Key.Escape) {
                 return reject;
             }
-            if (root.menu-open) {
+            if (root.stories-open) {
+                root.stories-back();
+            } else if (root.menu-open) {
                 root.menu-open = false;
             } else if (root.send-open) {
                 root.send-cancel();
@@ -4147,6 +4187,7 @@ export component AppWindow inherits Window {
         }
 
     if root.stage != "ready": LoginCard {
+        open-accounts => { root.accounts-open = true; root.focus-keys(); }
         stage: root.stage;
         code-hint: root.code-hint;
         resend-text: root.resend-text;
@@ -4491,15 +4532,26 @@ export component AppWindow inherits Window {
             Image {
                 width: parent.width;
                 height: parent.height;
-                visible: !Theme.flat;
                 source: @image-url("pattern.svg");
-                colorize: Theme.pattern-tint;
+                colorize: Theme.flat || !root.chat-open ? Theme.accent : Theme.pattern-tint;
                 horizontal-tiling: repeat;
                 vertical-tiling: repeat;
             }
 
             if !root.chat-open: VerticalLayout {
                 alignment: center;
+                spacing: 14px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 72px; height: 72px; border-radius: 36px;
+                        background: Theme.raised;
+                        StrokeIcon {
+                            size: 38px; tint: Theme.accent;
+                            commands: "M3 11L21 3L15 21L10 14L3 11ZM10 14L21 3M10 14V19L13 17";
+                        }
+                    }
+                }
                 HorizontalLayout {
                     alignment: center;
                     Pill {
@@ -5725,7 +5777,10 @@ export component AppWindow inherits Window {
                                 width: 40px;
                                 height: 40px;
                                 border-radius: 20px;
-                                property <bool> ready: composer.text != "";
+                                property <bool> mic: root.note-available && root.voice-id == "" && root.bar-mode != "edit" && composer.text == "";
+                                property <bool> ready: composer.text != "" || (self.mic && !root.note-sending);
+                                accessible-role: button;
+                                accessible-label: self.mic ? (root.note-sending ? @tr("Sending…") : @tr("Record voice message")) : @tr("Send");
                                 background: send-touch.has-hover && self.ready ? Theme.accent.brighter(8%) : Theme.accent;
                                 animate opacity { duration: Theme.transition-time; }
                                 opacity: self.ready ? 1 : 0.5;
@@ -5733,10 +5788,18 @@ export component AppWindow inherits Window {
                                     enabled: parent.ready;
                                     mouse-cursor: pointer;
                                     clicked => {
-                                        root.send-text(composer.text);
+                                        if (parent.mic) { root.note-start(); }
+                                        else { root.send-text(composer.text); }
                                     }
                                 }
                                 Icon {
+                                    visible: parent.mic;
+                                    x: 8px; y: 8px; size: 24px;
+                                    tint: Theme.accent-text;
+                                    commands: "M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5 11h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.93V22h-2v-4.07A7 7 0 0 1 5 11z";
+                                }
+                                Icon {
+                                    visible: !parent.mic;
                                     x: 11px + 4px * root.typing-pulse;
                                     y: 10px - 3px * root.typing-pulse + (Theme.chaos ? 9px * cos(Theme.phase * 5deg) : 0px);
                                     size: 20px;
@@ -6067,12 +6130,24 @@ export component AppWindow inherits Window {
                 padding-top: 20px;
                 padding-bottom: 14px;
                 spacing: 2px;
-                Avatar {
-                    size: 52px;
-                    initial: root.me-initial;
-                    tint: root.me-color;
-                    photo: root.me-photo;
-                    has-photo: root.me-has-photo;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Avatar {
+                        size: 52px;
+                        initial: root.me-initial;
+                        tint: root.me-color;
+                        photo: root.me-photo;
+                        has-photo: root.me-has-photo;
+                    }
+                    Button {
+                        kind: "ghost";
+                        text: @tr("Switch account");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.accounts-open = true;
+                            root.focus-keys();
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -6116,6 +6191,14 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.drawer-open = false;
                     root.open-contacts();
+                }
+            }
+
+            DrawerItem {
+                text: @tr("Stories");
+                clicked => {
+                    root.drawer-open = false;
+                    root.open-stories();
                 }
             }
 
@@ -6317,7 +6400,7 @@ export component AppWindow inherits Window {
     }
 
     // ---- Proxy
-    if root.proxy-open: Modal {
+    if root.proxy-open && root.stage != "locked": Modal {
         width: root.width;
         height: root.height;
         title: @tr("Proxy");
@@ -6370,8 +6453,9 @@ export component AppWindow inherits Window {
                 mouse-cursor: pointer;
                 clicked => {
                     if (root.proxy-kind == "websocket") {
-                        root.proxy-kind = "socks5";
+                        root.proxy-kind = root.proxy-previous-kind;
                     } else {
+                        root.proxy-previous-kind = root.proxy-kind;
                         root.proxy-kind = "websocket";
                         root.proxy-enabled = true;
                     }
@@ -6415,13 +6499,13 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Type: only SOCKS5 works yet; the others are shown as coming.
+        // Server proxy type.
         if root.proxy-kind != "websocket": HorizontalLayout {
             spacing: 8px;
             for kind in [
-                { id: "socks5", label: "SOCKS5", ready: true },
-                { id: "http", label: "HTTP", ready: true },
-                { id: "mtproto", label: @tr("MTProto · soon"), ready: false },
+                { id: "socks5", label: "SOCKS5" },
+                { id: "http", label: "HTTP" },
+                { id: "mtproto", label: "MTProto" },
             ]: Rectangle {
                 height: 32px;
                 horizontal-stretch: 1;
@@ -6429,13 +6513,12 @@ export component AppWindow inherits Window {
                 border-width: 1px;
                 border-color: root.proxy-kind == kind.id ? Theme.accent : Theme.border;
                 background: root.proxy-kind == kind.id ? #2b527855 : transparent;
-                opacity: kind.ready ? 1 : 0.45;
                 TouchArea {
-                    mouse-cursor: kind.ready ? pointer : default;
+                    enabled: !root.proxy-busy;
+                    mouse-cursor: pointer;
                     clicked => {
-                        if (kind.ready) {
-                            root.proxy-kind = kind.id;
-                        }
+                        root.proxy-status = "";
+                        root.proxy-kind = kind.id;
                     }
                 }
                 Text {
@@ -6467,7 +6550,19 @@ export component AppWindow inherits Window {
             }
         }
 
-        if root.proxy-kind != "websocket": HorizontalLayout {
+        if root.proxy-kind == "mtproto": Field {
+            placeholder: @tr("Secret (32 hex digits or dd + 32)");
+            password: true;
+            enabled: root.proxy-enabled && !root.proxy-busy;
+            text <=> root.proxy-secret;
+        }
+        if root.proxy-kind == "mtproto": Text {
+            text: @tr("MTProxy disables calls and GitHub updates.");
+            color: Theme.dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.proxy-kind == "socks5" || root.proxy-kind == "http": HorizontalLayout {
             spacing: 10px;
             Field {
                 placeholder: @tr("Username (if required)");
@@ -6728,6 +6823,25 @@ export component AppWindow inherits Window {
                     root.confirm-done(true);
                 }
             }
+        }
+    }
+
+    if root.note-state != "" && root.stage == "ready": Modal {
+        width: root.width;
+        height: root.height;
+        title: root.note-state == "starting" ? @tr("Starting microphone…") : root.note-state == "recording" ? @tr("Recording…") : root.note-state == "encoding" ? @tr("Preparing…") : @tr("Voice message ready");
+        close => { root.note-cancel(); }
+        Text {
+            color: Theme.text;
+            text: @tr("{} / 60 s", root.note-seconds) + " · " + root.chat-title;
+            overflow: elide;
+        }
+        // Keep Send away from Stop, including when the limit stops the mic.
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: @tr("Stop"); enabled: root.note-state == "recording"; clicked => { root.note-stop(); } }
+            Button { text: @tr("Cancel"); kind: "ghost"; clicked => { root.note-cancel(); } }
+            Button { text: @tr("Send"); enabled: root.note-state == "ready"; clicked => { root.note-send(); } }
         }
     }
 
@@ -7434,6 +7548,84 @@ export component AppWindow inherits Window {
     }
 
     // ---- Toast
+    // Only slot numbers: never expose identities on the lock screen.
+    if root.accounts-open: Modal {
+        width: root.width;
+        height: root.height;
+        title: @tr("Switch account");
+        close => { root.accounts-open = false; }
+        Text {
+            text: @tr("Pitergram will restart. Sign in separately for each account.");
+            color: Theme.dim;
+            wrap: word-wrap;
+        }
+        for slot in [1, 2, 3]: Button {
+            text: slot == root.account-slot ? @tr("Account {} (current)", slot) : @tr("Account {}", slot);
+            enabled: (!root.busy || root.stage == "loading") && slot != root.account-slot;
+            clicked => { root.switch-account(slot); }
+        }
+        Button {
+            kind: "ghost";
+            text: @tr("Cancel");
+            clicked => { root.accounts-open = false; }
+        }
+    }
+
+    if root.stories-open && root.stage == "ready": Rectangle {
+        background: Theme.bg;
+        TouchArea { scroll-event(event) => { accept } }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                Button {
+                    width: 104px;
+                    kind: "ghost";
+                    text: root.story-title == "" ? @tr("Close") : @tr("Back");
+                    clicked => { root.stories-back(); }
+                }
+                Text {
+                    text: root.story-title == "" ? @tr("Stories") : root.story-title;
+                    color: Theme.text;
+                    font-size: 18px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if root.story-title == "": ListView {
+                for name[index] in root.stories-list: Rectangle {
+                    height: 48px;
+                    background: row-touch.has-hover ? Theme.hover : Theme.raised;
+                    Text {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        text: name;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    row-touch := TouchArea { clicked => { root.story-pick(index); } }
+                }
+            }
+            if root.story-title != "": Image {
+                source: root.story-frame;
+                image-fit: contain;
+                min-height: 0px;
+                min-width: 0px;
+                vertical-stretch: 1;
+            }
+            if root.story-note != "": Text {
+                text: root.story-note;
+                color: Theme.text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                max-height: 92px;
+                overflow: elide;
+            }
+        }
+    }
+
     if root.toast != "": Rectangle {
         y: root.height - 90px;
         x: (root.width - self.width) / 2;

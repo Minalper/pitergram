@@ -208,6 +208,39 @@ msgstr "Відео"
 msgid "Video message"
 msgstr "Відеоповідомлення"
 
+msgid "Record voice message"
+msgstr "Записати голосове повідомлення"
+
+msgid "Starting microphone…"
+msgstr "Увімкнення мікрофона…"
+
+msgid "Recording…"
+msgstr "Триває запис…"
+
+msgid "Preparing…"
+msgstr "Підготовка…"
+
+msgid "Voice message ready"
+msgstr "Голосове повідомлення готове"
+
+msgid "Stop"
+msgstr "Стоп"
+
+msgid "Recording failed. Check microphone access."
+msgstr "Не вдалося записати звук. Перевірте доступ до мікрофона."
+
+msgid "Could not encode voice message"
+msgstr "Не вдалося обробити голосове повідомлення"
+
+msgid "Recording too short"
+msgstr "Занадто короткий запис"
+
+msgid "Voice message delivery not confirmed. Check the chat."
+msgstr "Доставку голосового повідомлення не підтверджено. Перевірте чат."
+
+msgid "{} / 60 s"
+msgstr "{} / 60 с"
+
 msgid "Voice message"
 msgstr "Голосове повідомлення"
 
@@ -312,6 +345,30 @@ msgstr "Чернетка: "
 
 msgid "Archive"
 msgstr "Архів"
+
+msgid "Stories"
+msgstr "Історії"
+
+msgid "Close"
+msgstr "Закрити"
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "No active stories"
+msgstr "Немає активних історій"
+
+msgid "Story unavailable"
+msgstr "Історія недоступна"
+
+msgid "Could not load stories"
+msgstr "Не вдалося завантажити історії"
+
+msgid "Could not mark story viewed"
+msgstr "Не вдалося позначити перегляд"
+
+msgid "Opening a story sends a view receipt to Telegram."
+msgstr "Коли ви відкриєте історію, Telegram отримає позначку про перегляд."
 
 msgid "Contacts"
 msgstr "Контакти"
@@ -526,6 +583,9 @@ msgstr "Маленький клієнт Telegram. Любить розмови, R
 msgid "You use your own API keys, stored only on this computer. You can change them after logging out."
 msgstr "Ключі API ваші власні, зберігаються лише на цьому комп'ютері. Змінити їх можна після виходу з акаунта."
 
+msgid "Fun"
+msgstr "Приколи"
+
 msgid "Updates"
 msgstr "Оновлення"
 
@@ -571,6 +631,27 @@ msgstr "Переслати"
 msgid "Delete"
 msgstr "Видалити"
 
+msgid "Switch account"
+msgstr "Змінити обліковий запис"
+
+msgid "Account {}"
+msgstr "Обліковий запис {}"
+
+msgid "Account {} (current)"
+msgstr "Обліковий запис {} (поточний)"
+
+msgid "Pitergram will restart. Sign in separately for each account."
+msgstr "Pitergram перезапуститься. У кожен обліковий запис потрібно ввійти окремо."
+
+msgid "Finish calls and transfers before switching accounts."
+msgstr "Перед зміною облікового запису завершіть дзвінки й дочекайтеся завершення передачі даних."
+
+msgid "Save or clear unsaved drafts and edits before switching."
+msgstr "Спочатку збережіть або видаліть незбережені чернетки й зміни."
+
+msgid "Could not switch accounts."
+msgstr "Не вдалося змінити обліковий запис."
+
 msgid "Cancel"
 msgstr "Скасувати"
 
@@ -607,8 +688,11 @@ msgstr "Обхід блокувань (WebSocket)"
 msgid "No server of your own: via Telegram Web"
 msgstr "Без власного сервера: через Telegram Web"
 
-msgid "MTProto · soon"
-msgstr "MTProto · скоро"
+msgid "Secret (32 hex digits or dd + 32)"
+msgstr "Секрет (32 знаки HEX або dd + 32)"
+
+msgid "MTProxy disables calls and GitHub updates."
+msgstr "З MTProxy дзвінки й оновлення з GitHub недоступні."
 
 msgid "Address, e.g. 127.0.0.1"
 msgstr "Адреса, наприклад 127.0.0.1"
@@ -1939,8 +2023,14 @@ msgstr "Працює, Telegram доступний ({} мс)"
 msgid "Proxy saved"
 msgstr "Проксі збережено"
 
-msgid "MTProto proxies are not supported yet: choose SOCKS5 or HTTP."
-msgstr "MTProto-проксі поки не підтримується: виберіть SOCKS5 або HTTP."
+msgid "Invalid proxy settings"
+msgstr "Неправильні налаштування проксі"
+
+msgid "Use 32 hex digits, optionally prefixed with dd."
+msgstr "Введіть 32 знаки HEX із префіксом dd або без нього."
+
+msgid "Check the MTProxy address, port and secret."
+msgstr "Перевірте адресу, порт і секрет MTProxy."
 
 msgid "Check the proxy address."
 msgstr "Перевірте адресу проксі."

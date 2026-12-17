@@ -548,6 +548,31 @@ pub async fn send_file_with_thumb(
     send_and_cache(&handles, file.peer_id, peer, message).await
 }
 
+/// Only an explicitly confirmed, in-memory voice note reaches this path.
+pub async fn send_voice(
+    tg: &Telegram,
+    peer_id: i64,
+    reply_to: Option<i32>,
+    bytes: Vec<u8>,
+    seconds: u32,
+) -> Result<MessageRow, UiError> {
+    if !(1..=60).contains(&seconds) || !bytes.starts_with(b"OggS") {
+        return Err(UiError::new("VOICE_INVALID", "invalid voice note"));
+    }
+    let handles = tg.handles().await?;
+    let peer = resolve_peer(&handles, peer_id).await?;
+    let uploaded = upload(tg, &handles, "voice.ogg", "voice", bytes).await?;
+    let message = grammers_client::message::InputMessage::new()
+        .reply_to(reply_to)
+        .mime_type("audio/ogg")
+        .document(uploaded)
+        .attribute(grammers_client::media::Attribute::Voice {
+            duration: std::time::Duration::from_secs(seconds.into()),
+            waveform: None,
+        });
+    send_and_cache(&handles, peer_id, peer, message).await
+}
+
 async fn send_and_cache(
     handles: &crate::tg::Handles,
     peer_id: i64,

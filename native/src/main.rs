@@ -9,6 +9,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod audio;
 mod autostart;
 mod buttons;
@@ -35,10 +36,13 @@ mod proxy;
 mod reactions;
 mod search;
 mod select;
+#[cfg(windows)]
+mod recording;
 mod sending;
 mod settings;
 mod signin;
 mod single;
+mod stories;
 mod tray;
 mod typing;
 mod update;
@@ -268,6 +272,9 @@ fn portable_home() -> Option<std::path::PathBuf> {
     marked.then(|| dir.to_path_buf())
 }
 
+const ACCOUNT_RESTART: &str = "--account-restart";
+static ACCOUNT: OnceLock<i32> = OnceLock::new();
+
 fn main() {
     // A portable copy keeps everything next to its executable; OXIGRAM_HOME
     // does the same for tests and measurements that never touch the real
@@ -281,17 +288,30 @@ fn main() {
         eprintln!("no per-user folders on this system");
         return;
     };
-    // One copy per profile: a second launch wakes the first and leaves.
-    if matches!(single::claim(&config.join(APP_ID)), single::Role::Second) {
+    let root = config.join(APP_ID);
+    let restarting = std::env::args_os().any(|a| a == ACCOUNT_RESTART);
+    if matches!(single::claim(&root, restarting), single::Role::Second) {
         return;
     }
-    settings::set_dir(config.join(APP_ID));
+    let paths = move |slot| -> std::io::Result<_> {
+        Ok((
+            accounts::folder(&config.join(APP_ID), slot)?,
+            accounts::folder(&data.join(APP_ID), slot)?,
+            accounts::folder(&cache.join(APP_ID), slot)?.join("media"),
+        ))
+    };
+    let Ok(slot) = accounts::current(&root) else {
+        eprintln!("Cannot read active-account");
+        return;
+    };
+    let Ok((config, data, media)) = paths(slot) else {
+        eprintln!("Cannot open account {slot}");
+        return;
+    };
+    let _ = ACCOUNT.set(slot);
+    settings::set_dir(config.clone());
     drafts::load();
-    let _ = TELEGRAM.set(Telegram::new(
-        config.join(APP_ID),
-        data.join(APP_ID),
-        cache.join(APP_ID).join("media"),
-    ));
+    let _ = TELEGRAM.set(Telegram::new(config, data, media));
     // Two workers are plenty for one connection and a few downloads.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -386,6 +406,43 @@ fn main() {
             }
         });
     }
+    ui.set_account_slot(slot);
+    ui.on_switch_account(move |next| {
+        let Some(window) = crate::ui() else { return };
+        if next == slot || !window.get_accounts_open() || (window.get_busy() && window.get_stage() != "loading") {
+            return;
+        }
+        if window.get_sending_active() || window.get_note_sending() || !window.get_note_state().is_empty()
+            || files::downloading() || messages::sending_text()
+            || !window.get_voice_id().is_empty() || window.get_update_busy() || window.get_passcode_busy()
+        {
+            menus::toast(tr!("Finish calls and transfers before switching accounts."));
+            return;
+        }
+        if window.get_bar_mode() == "edit" || !drafts::prepare_switch() {
+            menus::toast(tr!("Save or clear unsaved drafts and edits before switching."));
+            return;
+        }
+        let restart = || -> std::io::Result<()> {
+            paths(next)?;
+            // The child waits on the shared lock. Never forward autostart or user arguments.
+            let mut child = std::process::Command::new(std::env::current_exe()?).arg(ACCOUNT_RESTART).spawn()?;
+            if let Err(err) = accounts::select(&root, next) {
+                if child.kill().is_ok() {
+                    let _ = child.wait();
+                }
+                return Err(err);
+            }
+            Ok(())
+        };
+        if restart().is_err() {
+            menus::toast(tr!("Could not switch accounts."));
+            return;
+        }
+        window.set_accounts_open(false);
+        stories::close();
+        slint::quit_event_loop().expect("account restart");
+    });
     wire_login(&ui);
     wire_main(&ui);
     menus::wire(&ui);
@@ -397,6 +454,8 @@ fn main() {
     messages::wire(&ui);
     search::wire(&ui);
     sending::wire(&ui);
+    #[cfg(windows)]
+    recording::wire(&ui);
     context_menu::wire(&ui);
     pictures::wire(&ui);
     files::wire(&ui);
@@ -458,6 +517,7 @@ fn main() {
     folders::wire(&ui);
     drafts::wire(&ui);
     contacts::wire(&ui);
+    stories::wire(&ui);
     profile::wire(&ui);
     pinned::wire(&ui);
     picker::wire(&ui);
@@ -520,7 +580,6 @@ fn main() {
     ui.show().expect("window");
     let _tray_timer = tray::init(&ui);
     single::listen(&ui);
-    autostart::sync(with_app(|app| app.settings.autostart).unwrap_or(false));
     if autostart::launched_by_system() {
         // Quietly in the tray; without a tray, minimized.
         if tray::available() {
@@ -551,6 +610,8 @@ pub(crate) fn relabel() {
 }
 
 fn clear_account_modals(ui: &AppWindow) {
+    proxy::clear(ui);
+    ui.set_accounts_open(false);
     folders::clear(ui);
     ui.set_confirm_open(false);
     ui.set_confirm_title(Default::default());
@@ -564,6 +625,9 @@ fn clear_account_modals(ui: &AppWindow) {
 /// Forgets what the window shows of the account (on lock): chats, messages,
 /// pictures, drafts, open panels.
 fn forget_view() {
+    #[cfg(windows)]
+    recording::cancel();
+    stories::close();
     pictures::close_viewer();
     drafts::forget_all();
     with_app(|app| {
@@ -685,6 +749,7 @@ fn show_state(result: Result<UiState, UiError>) {
     };
     let stage = match state {
         UiState::Locked => {
+            proxy::clear(&ui);
             passcode::refresh(&ui);
             "locked"
         }
@@ -715,6 +780,9 @@ fn show_state(result: Result<UiState, UiError>) {
     };
     if stage != "qr" {
         signin::left_qr();
+    }
+    if ui.get_stage() != stage {
+        ui.set_accounts_open(false);
     }
     ui.set_stage(stage.into());
 }
@@ -766,6 +834,8 @@ fn wire_main(ui: &AppWindow) {
     ui.on_load_older(load_older);
     // Esc with nothing else open: hide the chat, as Telegram Desktop does.
     ui.on_close_chat(|| {
+        #[cfg(windows)]
+        recording::cancel();
         pictures::close_viewer();
         with_app(|app| {
             app.chat = None;
@@ -1070,6 +1140,8 @@ fn open_discussion(message_id: i32) {
 }
 
 fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id: i32) {
+    #[cfg(windows)]
+    recording::cancel();
     pictures::close_viewer();
     let Some(generation) = with_app(|app| {
         app.nav_history.visit(channel_peer, Some(post_id));
@@ -1182,6 +1254,8 @@ fn navigate_chat(forward: bool) {
 }
 
 fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
+    #[cfg(windows)]
+    recording::cancel();
     pictures::close_viewer();
     let Some((generation, unread_after)) = with_app(|app| {
         if record_history {

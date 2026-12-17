@@ -54,6 +54,26 @@ struct MfPlayer {
 }
 
 pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
+    open_source(options, |engine| unsafe {
+        let url = BSTR::from(path.to_string_lossy().as_ref());
+        engine.SetSource(&url).map_err(|e| e.message())
+    })
+}
+
+/// Private, expiring media must not become a temporary file.
+pub fn open_memory(bytes: &[u8], options: Options) -> Result<Box<dyn Player>, String> {
+    use windows::core::Interface;
+    use windows::Win32::Media::MediaFoundation::{IMFMediaEngineEx, MFCreateMFByteStreamOnStream};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    open_source(options, |engine| unsafe {
+        let stream = SHCreateMemStream(Some(bytes)).ok_or("no memory stream")?;
+        let source = MFCreateMFByteStreamOnStream(&stream).map_err(|e| e.message())?;
+        let ex: IMFMediaEngineEx = engine.cast().map_err(|e| e.message())?;
+        ex.SetSourceFromByteStream(&source, &BSTR::from("story.mp4")).map_err(|e| e.message())
+    })
+}
+
+fn open_source(options: Options, source: impl FnOnce(&IMFMediaEngine) -> Result<(), String>) -> Result<Box<dyn Player>, String> {
     started()?;
     unsafe {
         let factory: IMFMediaEngineClassFactory =
@@ -72,8 +92,7 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
         engine.SetLoop(options.looped).map_err(|e| e.message())?;
         engine.SetMuted(options.muted).map_err(|e| e.message())?;
         engine.SetAutoPlay(options.autoplay).map_err(|e| e.message())?;
-        let url = BSTR::from(path.to_string_lossy().as_ref());
-        engine.SetSource(&url).map_err(|e| e.message())?;
+        source(&engine)?;
         Ok(Box::new(MfPlayer {
             engine,
             wic,

@@ -4579,6 +4579,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "opus-pure"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4643,7 +4649,7 @@ dependencies = [
 
 [[package]]
 name = "oxigram-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "futures-util",
@@ -4666,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "oxigram-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -4686,6 +4692,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "opus-decoder",
+ "opus-pure",
  "oxigram-core",
  "rfd",
  "serde",

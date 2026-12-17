@@ -50,8 +50,6 @@ pub struct Settings {
     /// "Выключить все уведомления": no system notifications at all.
     #[serde(rename = "muteAll")]
     pub mute_all: bool,
-    /// Start with the system, hidden in the tray.
-    pub autostart: bool,
     /// The light look (as in the WebView build); dark by default.
     #[serde(rename = "lightTheme")]
     pub light_theme: bool,
@@ -95,7 +93,6 @@ impl Default for Settings {
             prefetch_chats: false,
             gpu_render: false,
             mute_all: false,
-            autostart: false,
             light_theme: false,
             accent: 2,
             animations: true,
@@ -152,7 +149,6 @@ impl Settings {
             "horizontal" => &mut self.horizontal,
             "gpuRender" => &mut self.gpu_render,
             "muteAll" => &mut self.mute_all,
-            "autostart" => &mut self.autostart,
             "lightTheme" => &mut self.light_theme,
             "autoUpdate" => &mut self.auto_update,
             _ => return None,
@@ -180,7 +176,10 @@ impl Settings {
         ];
         rows.into_iter()
             .map(|(key, title, note)| SaverOption {
-                on: copy.flag(key).is_some_and(|f| *f),
+                on: match key {
+                    "autostart" => crate::autostart::enabled(),
+                    _ => copy.flag(key).is_some_and(|f| *f),
+                },
                 key: key.into(),
                 title: title.as_str().into(),
                 group: group(key).into(),
@@ -284,6 +283,11 @@ pub fn wire(window: &AppWindow) {
     });
     window.on_saver_toggle(|key| {
         let Some(Some(on)) = with_app(|app| {
+            if key == "autostart" {
+                let on = !crate::autostart::enabled();
+                crate::autostart::set(on);
+                return Some(on);
+            }
             let flag = app.settings.flag(&key)?;
             *flag = !*flag;
             let on = *flag;
@@ -298,7 +302,6 @@ pub fn wire(window: &AppWindow) {
         match key.as_str() {
             "avatars" => apply_avatars(on),
             "muteAll" => crate::notify::set_mute_all(on),
-            "autostart" => crate::autostart::set(on),
             "prefetchChats" if on => crate::prefetch_top(),
             "flat" | "horizontal" | "animations" | "lightTheme" => {
                 if let Some(ui) = ui() {
@@ -493,10 +496,23 @@ mod tests {
     }
 
     #[test]
-    fn every_option_maps_to_a_flag() {
+    fn legacy_profiles_share_system_autostart() {
+        let enabled = |s: &Settings| s.options().into_iter().find(|o| o.key == "autostart").unwrap().on;
+        let system = crate::autostart::enabled();
+        for legacy in [!system, system] {
+            let json = serde_json::json!({"autostart": legacy, "avatars": false});
+            let s: Settings = serde_json::from_value(json).unwrap();
+            assert!(!s.avatars);
+            assert_eq!(enabled(&s), system);
+            assert!(serde_json::to_value(s).unwrap().get("autostart").is_none());
+        }
+    }
+
+    #[test]
+    fn every_profile_option_maps_to_a_flag() {
         let mut s = Settings::default();
         for option in s.options() {
-            assert!(s.flag(&option.key).is_some());
+            assert_eq!(s.flag(&option.key).is_some(), option.key != "autostart");
         }
     }
 }

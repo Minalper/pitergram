@@ -246,7 +246,7 @@ fn photo_image(media: &tl::types::MessageMediaPhoto) -> Option<ImageSource> {
     media.photo.as_ref().and_then(photo_thumbnail)
 }
 
-fn photo_thumbnail(photo: &tl::enums::Photo) -> Option<ImageSource> {
+pub(crate) fn photo_thumbnail(photo: &tl::enums::Photo) -> Option<ImageSource> {
     let tl::enums::Photo::Photo(photo) = photo else {
         return None;
     };

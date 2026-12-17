@@ -23,48 +23,39 @@ const PORT_FILE: &str = "oxigram.port";
 const MAGIC: &str = "oxigram-show";
 
 /// Keeps the lock for the life of the process.
-static HELD: Mutex<Option<(File, TcpListener)>> = Mutex::new(None);
+static HELD: Mutex<Option<(File, Option<TcpListener>)>> = Mutex::new(None);
 
 pub enum Role {
     /// We are the only copy; call [`listen`] once the window exists.
     First,
-    /// Another copy was told to show itself; exit.
+    /// Another copy owns this installation, or the lock was unavailable; exit.
     Second,
 }
 
-/// Call at the very start, before the database is opened. If the folder
-/// cannot be used we carry on as the first copy (the core lock still guards
-/// the database).
-pub fn claim(dir: &Path) -> Role {
+/// The lock is shared by all accounts. A replacement must wait for the
+/// outgoing process instead of waking it or relying on a per-database lock.
+pub fn claim(dir: &Path, restarting: bool) -> Role {
     let _ = std::fs::create_dir_all(dir);
     let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(LOCK_FILE)) else {
-        return Role::First;
+        return Role::Second;
     };
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            // The first copy may still be writing its port: wait a little.
-            for _ in 0..30 {
-                if ping(dir) {
-                    return Role::Second;
+    for _ in 0..50 {
+        match lock.try_lock() {
+            Ok(()) => {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok();
+                if let Some(addr) = listener.as_ref().and_then(|l| l.local_addr().ok()) {
+                    let _ = std::fs::write(dir.join(PORT_FILE), format!("{MAGIC} {}", addr.port()));
                 }
+                *HELD.lock().unwrap() = Some((lock, listener));
+                return Role::First;
+            }
+            Err(TryLockError::WouldBlock) if restarting || !ping(dir) => {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            // Locked but not answering: leave it to the core lock to decide.
-            return Role::First;
+            Err(_) => break,
         }
-        Err(_) => return Role::First,
     }
-    let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else {
-        return Role::First;
-    };
-    if let Ok(addr) = listener.local_addr() {
-        let _ = std::fs::write(dir.join(PORT_FILE), format!("{MAGIC} {}", addr.port()));
-    }
-    if let Ok(mut held) = HELD.lock() {
-        *held = Some((lock, listener));
-    }
-    Role::First
+    Role::Second
 }
 
 /// Tells the running copy to show itself; true if it answered.
@@ -85,7 +76,7 @@ fn ping(dir: &Path) -> bool {
 
 /// Starts the background listener for a first copy.
 pub fn listen(ui: &AppWindow) {
-    let Some(listener) = HELD.lock().ok().and_then(|h| h.as_ref().and_then(|(_, l)| l.try_clone().ok())) else {
+    let Some(listener) = HELD.lock().ok().and_then(|h| h.as_ref().and_then(|(_, l)| l.as_ref()?.try_clone().ok())) else {
         return;
     };
     let weak = ui.as_weak();
@@ -107,15 +98,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_unlocked_fallback() {
+        let path = std::env::temp_dir().join(format!("pitergram-not-dir-{}", std::process::id()));
+        File::create_new(&path).unwrap();
+        assert!(matches!(claim(&path, false), Role::Second));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn second_claim_finds_the_first() {
         let dir = std::env::temp_dir().join(format!("oxigram-single-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(matches!(claim(&dir), Role::First));
+        std::fs::create_dir(&dir).unwrap();
+        let previous = File::create(dir.join(LOCK_FILE)).unwrap();
+        previous.lock().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(previous);
+        });
+        assert!(matches!(claim(&dir, true), Role::First));
+        release.join().unwrap();
         // A separate handle in the same process sees the lock as taken.
         let lock = OpenOptions::new().write(true).open(dir.join(LOCK_FILE)).unwrap();
         assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
         // Answer one ping the way `listen` does.
-        let listener = HELD.lock().unwrap().as_ref().unwrap().1.try_clone().unwrap();
+        let listener = HELD.lock().unwrap().as_ref().unwrap().1.as_ref().unwrap().try_clone().unwrap();
         let t = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let mut b = [0u8; MAGIC.len()];

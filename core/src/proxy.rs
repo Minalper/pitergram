@@ -6,7 +6,7 @@
 //! SOCKS5 goes straight to grammers; HTTP CONNECT goes through a local
 //! SOCKS5 bridge (see `proxy_http`); "websocket" needs no server of one's
 //! own and goes through Telegram Web's WebSocket endpoints (see `proxy_ws`).
-//! MTProto proxies are recognised but refused until supported.
+//! MTProxy uses a per-pool bridge (see `proxy_mt`).
 
 use std::fmt;
 use std::fs;
@@ -28,8 +28,11 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ProxyConfig {
     pub enabled: bool,
     /// "socks5", "http" (CONNECT), "websocket" (no host or port), or
-    /// "mtproto" (not yet).
+    /// "mtproto" (classic or dd).
     pub kind: String,
+    /// Server type to restore when leaving WebSocket mode.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub previous_kind: String,
     pub host: String,
     pub port: u16,
     #[serde(default)]
@@ -37,6 +40,9 @@ pub struct ProxyConfig {
     /// Never logged: `Debug` hides it.
     #[serde(default)]
     pub password: String,
+    /// Kept separate so switching proxy types cannot send it as a password.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub secret: String,
 }
 
 impl fmt::Debug for ProxyConfig {
@@ -58,17 +64,28 @@ impl ProxyConfig {
         if !self.enabled || self.is_websocket() {
             return Ok(());
         }
-        if self.kind != "socks5" && self.kind != "http" {
-            return Err(UiError::new("PROXY_UNSUPPORTED", "MTProto proxies are not supported yet"));
+        match self.kind.as_str() {
+            "socks5" | "http" => (),
+            "mtproto" => { crate::proxy_mt::Secret::parse(&self.secret)?; }
+            _ => return Err(UiError::new("PROXY_UNSUPPORTED", "unsupported proxy type")),
         }
         let host = self.host.trim();
-        if host.is_empty() || host.contains(char::is_whitespace) || host.contains('/') {
+        let ipv6 = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
+        if ipv6.parse::<std::net::Ipv6Addr>().is_err() && (host.len() > 253
+            || host.strip_suffix('.').unwrap_or(host).split('.').any(|s| {
+                s.is_empty() || s.len() > 63 || s.starts_with('-') || s.ends_with('-')
+                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })) {
             return Err(UiError::new("PROXY_HOST_INVALID", "the proxy address is not valid"));
         }
         if self.port == 0 {
             return Err(UiError::new("PROXY_PORT_INVALID", "the proxy port is not valid"));
         }
         Ok(())
+    }
+
+    pub fn mtproxy_enabled(&self) -> bool {
+        self.enabled && self.kind == "mtproto"
     }
 
     /// Telegram Web's WebSocket endpoints instead of a proxy server.
@@ -81,20 +98,28 @@ impl ProxyConfig {
         self.enabled && self.validate().is_ok()
     }
 
-    /// The URL grammers connects through: the SOCKS5 proxy itself, or the
-    /// local bridge to an HTTP proxy (started on first use, so this must run
-    /// inside the Tokio runtime).
-    pub fn connection_url(&self) -> Option<String> {
-        if !self.active() {
-            return None;
-        }
-        if self.kind == "http" {
-            return crate::proxy_http::local_url(self);
-        }
-        if self.is_websocket() {
-            return crate::proxy_ws::local_url();
-        }
-        self.url()
+    /// Configure the URL and framing together; no enabled route may return a direct connection.
+    pub(crate) fn configure(
+        &self,
+        params: &mut grammers_client::sender::ConnectionParams,
+        session: std::sync::Arc<impl grammers_session::Session>,
+    ) -> Result<(), UiError> {
+        if !self.enabled { return Ok(()); }
+        self.validate()?;
+        let url = match self.kind.as_str() {
+            "mtproto" => return crate::proxy_mt::configure(params, self, move |addr| {
+                crate::proxy_mt::dc_for(session.as_ref(), addr)
+            }),
+            "http" => crate::proxy_http::local_url(self),
+            "websocket" => {
+                use grammers_mtproto::transport::{Intermediate, Obfuscated};
+                params.transport = Box::new(|| Box::new(Obfuscated::new(Intermediate::new())));
+                crate::proxy_ws::local_url()
+            }
+            _ => self.url(),
+        };
+        params.proxy_url = Some(url.ok_or_else(|| UiError::new("PROXY_FAILED", "proxy unavailable"))?);
+        Ok(())
     }
 
     /// The SOCKS5 URL of the proxy itself (`None` for other kinds).
@@ -130,10 +155,14 @@ fn path(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
-/// The saved proxy; `None` when there is none or the file is unreadable.
+/// Only absence means direct. A damaged profile must block until repaired.
 pub fn load(dir: &Path) -> Option<ProxyConfig> {
-    let raw = fs::read(path(dir)).ok()?;
-    serde_json::from_slice(&raw).ok()
+    match fs::read(path(dir)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Ok(raw) => if let Ok(config) = serde_json::from_slice(&raw) { return Some(config); },
+        Err(_) => (),
+    }
+    Some(ProxyConfig { enabled: true, ..Default::default() })
 }
 
 pub fn save(dir: &Path, config: &ProxyConfig) -> io::Result<()> {
@@ -151,6 +180,11 @@ pub async fn check(config: &ProxyConfig) -> Result<Duration, UiError> {
     config.enabled = true;
     config.validate()?;
     let started = Instant::now();
+    if config.kind == "mtproto" {
+        tokio::time::timeout(PROBE_TIMEOUT, crate::proxy_mt::probe(&config)).await
+            .map_err(|_| UiError::new("PROXY_TIMEOUT", "MTProxy timeout"))??;
+        return Ok(started.elapsed());
+    }
     if config.is_websocket() {
         return match tokio::time::timeout(PROBE_TIMEOUT, crate::proxy_ws::probe()).await {
             Err(_) => Err(UiError::new("PROXY_TIMEOUT", "Telegram's WebSocket did not answer in time")),
@@ -246,6 +280,41 @@ mod tests {
         assert!(http.validate().is_ok());
         // Not a SOCKS5 URL: HTTP goes through the local bridge instead.
         assert!(http.url().is_none());
+    }
+
+    #[test]
+    fn mtproxy_secrets() {
+        let mut c = socks("127.0.0.1", 443);
+        c.kind = "mtproto".into();
+        for prefix in ["", "dd", "DD"] {
+            c.secret = format!("{prefix}{}", "aF".repeat(16));
+            assert!(c.validate().is_ok());
+            assert!(c.url().is_none());
+            assert!(!format!("{c:?}").contains(&c.secret));
+        }
+        for bad in ["00".repeat(15), "gg".repeat(16), "ee".repeat(17), "dd".repeat(18), "é".repeat(16)] {
+            c.secret = bad;
+            assert!(c.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn corrupt_proxy_is_not_a_direct_connection() {
+        let dir = std::env::temp_dir().join(format!("oxi-proxy-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        assert!(load(&dir).is_none());
+        fs::write(path(&dir), b"{").unwrap();
+        let config = load(&dir).unwrap_or_default();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(config.enabled && config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_ambiguous_proxy_hosts() {
+        for host in ["user@host", "host:443", "[localhost]", "a?b", "a#b", "host\0"] {
+            assert!(socks(host, 443).validate().is_err());
+        }
+        assert!(socks("[::1]", 443).validate().is_ok());
     }
 
     #[test]

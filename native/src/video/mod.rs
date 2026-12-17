@@ -11,6 +11,8 @@ use std::path::Path;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::open_memory;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(target_os = "linux", feature = "gstreamer"))]

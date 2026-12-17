@@ -33,6 +33,21 @@ jobs:
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
           python packaging/windows.py target/release/oxigram-native.exe ntg.zip
+      - name: Verify Windows installer upgrade from 0.2.0
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.2.0.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.2.0/pitergram-windows-x64-0.2.0-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne '9c8fd812d908ee83e79f77df555cf46b18bf068a81604c7b3cc0103cb95047bc') { throw 'Unexpected baseline installer' }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
+          $exe = Join-Path $dir 'Pitergram.exe'
+          $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
+          foreach ($setup in @($old, $new)) {
+            $proc = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+            if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
+          }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'target/release/oxigram-native.exe').Hash) { throw 'Installed binary mismatch' }
+          if ((Test-Path "$dir\portable") -or !(Test-Path "$dir\ntgcalls.dll")) { throw 'Invalid installation' }
       - name: Publish Pitergram release
         shell: bash
         env:

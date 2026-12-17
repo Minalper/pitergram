@@ -232,12 +232,17 @@ impl UiSink {
 pub async fn run(
     client: Client,
     #[cfg(windows)] me: i64,
+    #[cfg(windows)] allow_calls: bool,
     receiver: mpsc::Receiver<UpdatesLike>,
     db: Db,
     ui: Arc<UiSink>,
 ) {
     #[cfg(windows)]
     {
+        // NTgCalls media cannot travel over MTProxy. Never start a direct media session.
+        if !allow_calls {
+            return stream_events(client, receiver, db, ui).await;
+        }
         let (tx, rx) = mpsc::channel(128);
         *ui.calls.lock().unwrap() = Some(tx);
         // Dropping the account update task also stops media and callbacks.

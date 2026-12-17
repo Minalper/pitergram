@@ -208,6 +208,39 @@ msgstr "Видео"
 msgid "Video message"
 msgstr "Видеосообщение"
 
+msgid "Record voice message"
+msgstr "Записать голосовое сообщение"
+
+msgid "Starting microphone…"
+msgstr "Включение микрофона…"
+
+msgid "Recording…"
+msgstr "Идёт запись…"
+
+msgid "Preparing…"
+msgstr "Подготовка…"
+
+msgid "Voice message ready"
+msgstr "Голосовое сообщение готово"
+
+msgid "Stop"
+msgstr "Стоп"
+
+msgid "Recording failed. Check microphone access."
+msgstr "Не удалось записать звук. Проверьте доступ к микрофону."
+
+msgid "Could not encode voice message"
+msgstr "Не удалось обработать голосовое сообщение"
+
+msgid "Recording too short"
+msgstr "Слишком короткая запись"
+
+msgid "Voice message delivery not confirmed. Check the chat."
+msgstr "Доставка голосового сообщения не подтверждена. Проверьте чат."
+
+msgid "{} / 60 s"
+msgstr "{} / 60 с"
+
 msgid "Voice message"
 msgstr "Голосовое сообщение"
 
@@ -312,6 +345,30 @@ msgstr "Черновик: "
 
 msgid "Archive"
 msgstr "Архив"
+
+msgid "Stories"
+msgstr "Истории"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "No active stories"
+msgstr "Нет активных историй"
+
+msgid "Story unavailable"
+msgstr "История недоступна"
+
+msgid "Could not load stories"
+msgstr "Не удалось загрузить истории"
+
+msgid "Could not mark story viewed"
+msgstr "Не удалось отметить просмотр"
+
+msgid "Opening a story sends a view receipt to Telegram."
+msgstr "При открытии истории Telegram получит отметку о просмотре."
 
 msgid "Contacts"
 msgstr "Контакты"
@@ -526,6 +583,9 @@ msgstr "Маленький клиент Telegram. Любит переписки,
 msgid "You use your own API keys, stored only on this computer. You can change them after logging out."
 msgstr "Ключи API свои, хранятся только на этом компьютере. Сменить их можно после выхода из аккаунта."
 
+msgid "Fun"
+msgstr "Приколы"
+
 msgid "Updates"
 msgstr "Обновления"
 
@@ -571,6 +631,27 @@ msgstr "Переслать"
 msgid "Delete"
 msgstr "Удалить"
 
+msgid "Switch account"
+msgstr "Сменить аккаунт"
+
+msgid "Account {}"
+msgstr "Аккаунт {}"
+
+msgid "Account {} (current)"
+msgstr "Аккаунт {} (текущий)"
+
+msgid "Pitergram will restart. Sign in separately for each account."
+msgstr "Pitergram перезапустится. В каждый аккаунт нужно войти отдельно."
+
+msgid "Finish calls and transfers before switching accounts."
+msgstr "Перед сменой аккаунта завершите звонки и дождитесь окончания передачи данных."
+
+msgid "Save or clear unsaved drafts and edits before switching."
+msgstr "Сначала сохраните или удалите несохранённые черновики и правки."
+
+msgid "Could not switch accounts."
+msgstr "Не удалось сменить аккаунт."
+
 msgid "Cancel"
 msgstr "Отмена"
 
@@ -607,8 +688,11 @@ msgstr "Обход блокировок (WebSocket)"
 msgid "No server of your own: via Telegram Web"
 msgstr "Без своего сервера: через Telegram Web"
 
-msgid "MTProto · soon"
-msgstr "MTProto · скоро"
+msgid "Secret (32 hex digits or dd + 32)"
+msgstr "Секрет (32 знака HEX или dd + 32)"
+
+msgid "MTProxy disables calls and GitHub updates."
+msgstr "С MTProxy звонки и обновления с GitHub недоступны."
 
 msgid "Address, e.g. 127.0.0.1"
 msgstr "Адрес, например 127.0.0.1"
@@ -1939,8 +2023,14 @@ msgstr "Работает, Telegram доступен ({} мс)"
 msgid "Proxy saved"
 msgstr "Прокси сохранён"
 
-msgid "MTProto proxies are not supported yet: choose SOCKS5 or HTTP."
-msgstr "MTProto-прокси пока не поддерживается: выберите SOCKS5 или HTTP."
+msgid "Invalid proxy settings"
+msgstr "Неверные настройки прокси"
+
+msgid "Use 32 hex digits, optionally prefixed with dd."
+msgstr "Введите 32 знака HEX с префиксом dd или без него."
+
+msgid "Check the MTProxy address, port and secret."
+msgstr "Проверьте адрес, порт и секрет MTProxy."
 
 msgid "Check the proxy address."
 msgstr "Проверьте адрес прокси."

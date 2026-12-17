@@ -237,6 +237,7 @@ mod tests {
             port: fake_port,
             username: "u".into(),
             password: "p".into(),
+            ..Default::default()
         };
         let url = local_url(&config).unwrap();
         let local = url.trim_start_matches("socks5://").to_owned();

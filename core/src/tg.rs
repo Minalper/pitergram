@@ -174,17 +174,18 @@ impl Telegram {
 
     /// The saved proxy settings.
     pub fn proxy(&self) -> ProxyConfig {
-        self.proxy.lock().map(|p| p.clone()).unwrap_or_default()
+        self.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Saves the proxy and reconnects through it on the next request.
     pub async fn set_proxy(&self, config: ProxyConfig) -> Result<(), UiError> {
         config.validate()?;
-        proxy::save(&self.config_dir, &config)?;
-        if let Ok(mut current) = self.proxy.lock() {
-            *current = config;
-        }
         let mut inner = self.inner.lock().await;
+        if self.is_locked() {
+            return Err(UiError::new("LOCKED", "enter the passcode first"));
+        }
+        proxy::save(&self.config_dir, &config)?;
+        *self.proxy.lock().unwrap_or_else(|e| e.into_inner()) = config;
         self.disconnect(&mut inner).await;
         Ok(())
     }
@@ -444,6 +445,8 @@ impl Telegram {
                 connection.client.clone(),
                 #[cfg(windows)]
                 me.id,
+                #[cfg(windows)]
+                !self.proxy().mtproxy_enabled(),
                 receiver,
                 Arc::clone(&connection.db),
                 Arc::clone(&self.ui),
@@ -467,7 +470,7 @@ impl Telegram {
         if inner.connection.is_none() {
             let (db, session) = self.open_session()?;
             let session = Arc::new(session);
-            let params = ConnectionParams {
+            let mut params = ConnectionParams {
                 app_version: env!("CARGO_PKG_VERSION").to_owned(),
                 // The default policy sleeps through flood waits of up to a
                 // minute, which would look like a frozen button. Wait only for
@@ -477,20 +480,9 @@ impl Telegram {
                     threshold: Duration::from_secs(3),
                     io_errors_as_flood_of: Some(Duration::from_secs(1)),
                 }),
-                proxy_url: self.proxy.lock().ok().and_then(|p| p.connection_url()),
-                // Telegram's WebSocket endpoints take only the obfuscated
-                // transport, as Telegram Web sends it.
-                transport: if self.proxy.lock().ok().is_some_and(|p| p.active() && p.is_websocket()) {
-                    Box::new(|| {
-                        Box::new(grammers_mtproto::transport::Obfuscated::new(
-                            grammers_mtproto::transport::Intermediate::new(),
-                        ))
-                    })
-                } else {
-                    Box::new(|| Box::new(grammers_mtproto::transport::Full::new()))
-                },
                 ..Default::default()
             };
+            self.proxy().configure(&mut params, Arc::clone(&session))?;
             let SenderPool {
                 runner,
                 handle,
@@ -1009,6 +1001,7 @@ mod tests {
         // A new start is locked; a wrong passcode is refused, the right one opens.
         let telegram = Telegram::new(config_dir.clone(), data_dir.clone(), cache_dir.clone());
         assert!(telegram.is_locked());
+        assert_eq!(telegram.set_proxy(Default::default()).await.unwrap_err().code, "LOCKED");
         assert!(matches!(telegram.state().await, Ok(UiState::Locked)));
         assert_eq!(telegram.unlock("0000").await.err().map(|e| e.code).as_deref(), Some("PASSCODE_WRONG"));
         telegram.unlock("1234").await.unwrap();

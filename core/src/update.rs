@@ -208,6 +208,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 /// TCP to `host:443`, through the user's proxy when one is set.
 async fn tcp(proxy: &ProxyConfig, host: &str) -> io::Result<TcpStream> {
+    // MTProxy cannot tunnel GitHub; never silently expose the user's IP.
+    if proxy.enabled && (!proxy.active() || proxy.kind == "mtproto") {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     if proxy.active() && proxy.kind == "http" {
         return crate::proxy_http::connect(proxy, host, 443).await.map_err(|e| io::Error::other(format!("{e:?}")));
     }
@@ -399,6 +403,16 @@ async fn get_to(proxy: &ProxyConfig, url: &str, path: &Path, progress: &impl Fn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mtproxy_never_connects_directly_for_updates() {
+        let mut proxy = ProxyConfig { enabled: true, kind: "mtproto".into(), host: "localhost".into(),
+            port: 1234, secret: "01".repeat(16), ..Default::default() };
+        for _ in 0..2 {
+            assert_eq!(tcp(&proxy, "127.0.0.1").await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            proxy.secret.clear();
+        }
+    }
 
     #[test]
     fn versions() {

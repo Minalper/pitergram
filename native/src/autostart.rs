@@ -15,16 +15,9 @@ pub fn set(on: bool) {
     if on { imp::write(&exe) } else { imp::remove() }
 }
 
-/// If the setting is on and the entry is missing or points at another exe,
-/// rewrite it.
-pub fn sync(on: bool) {
-    if !on {
-        return;
-    }
-    let Ok(exe) = std::env::current_exe() else { return };
-    if imp::current().as_deref() != Some(imp::command(&exe).as_str()) {
-        imp::write(&exe);
-    }
+/// The OS registration is shared by all profiles, even across executable moves.
+pub fn enabled() -> bool {
+    imp::current().is_some_and(|command| command.split_whitespace().last() == Some(FLAG))
 }
 
 #[cfg(windows)]
@@ -199,8 +192,10 @@ mod tests {
     fn write_read_remove() {
         let exe = std::env::current_exe().unwrap();
         set(true);
+        assert!(enabled());
         assert_eq!(imp::current().as_deref(), Some(imp::command(&exe).as_str()));
         set(false);
+        assert!(!enabled());
         assert_eq!(imp::current(), None);
     }
 }

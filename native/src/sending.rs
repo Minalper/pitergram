@@ -142,6 +142,9 @@ fn count_text(n: usize) -> String {
 fn can_stage() -> bool {
     let open = with_app(|app| app.chat.is_some()).unwrap_or(false);
     let Some(ui) = ui() else { return false };
+    if !ui.get_note_state().is_empty() {
+        return false;
+    }
     if !open {
         crate::menus::toast(tr!("Open a chat to send files"));
         return false;

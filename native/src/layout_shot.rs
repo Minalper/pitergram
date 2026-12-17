@@ -32,6 +32,10 @@ fn save(window: &MinimalSoftwareWindow, width: u32, height: u32, path: &std::pat
         let b = (v & 0x1f) as u8;
         *pixel = image::Rgb([r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]);
     }
+    if path.ends_with("shot-update-about.png") {
+        assert_eq!(image.get_pixel(4, 94), image.get_pixel(334, 94), "update card overflows");
+        assert_ne!(image.get_pixel(4, 94), image.get_pixel(16, 94), "update card shifted");
+    }
     image.save(path).unwrap();
 }
 
@@ -41,17 +45,53 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
     slint::platform::set_platform(Box::new(Offscreen(window))).unwrap();
     let ui = AppWindow::new().unwrap();
     ui.set_stage("ready".into());
+    ui.set_accounts_open(true);
     ui.set_folders_open(true);
     ui.set_folders_busy(true);
     ui.set_folder_index(1);
     ui.set_folder_name("Private".into());
     ui.set_confirm_open(true);
     ui.set_confirm_text("Delete Private?".into());
+    ui.set_proxy_open(true);
+    ui.set_proxy_busy(true);
+    ui.set_proxy_host("private.example".into());
+    ui.set_proxy_user("user".into());
+    ui.set_proxy_pass("password".into());
+    ui.set_proxy_secret("secret".into());
     crate::clear_account_modals(&ui);
     ui.set_stage("locked".into());
+    assert!(!ui.get_proxy_open() && !ui.get_proxy_busy());
+    assert!(ui.get_proxy_host().is_empty() && ui.get_proxy_user().is_empty());
+    assert!(ui.get_proxy_pass().is_empty() && ui.get_proxy_secret().is_empty());
+    assert!(!ui.get_accounts_open());
     assert!(!ui.get_folders_open() && !ui.get_folders_busy() && !ui.get_confirm_open());
     assert_eq!(ui.get_folder_index(), -1);
     assert!(ui.get_folder_name().is_empty() && ui.get_confirm_text().is_empty());
+}
+
+#[test]
+fn websocket_keeps_only_the_previous_servers_credentials() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Offscreen(window))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_proxy_kind("websocket".into());
+    ui.set_proxy_user("alice".into());
+    ui.set_proxy_pass("password".into());
+    ui.set_proxy_secret("ab".repeat(16).into());
+    for kind in ["mtproto", "http", "socks5"] {
+        ui.set_proxy_previous_kind(kind.into());
+        let raw = serde_json::to_vec(&crate::proxy::from_ui(&ui)).unwrap();
+        let saved: oxigram_core::proxy::ProxyConfig = serde_json::from_slice(&raw).unwrap();
+        assert!(saved.is_websocket());
+        assert_eq!(saved.previous_kind, kind);
+        if kind == "mtproto" {
+            assert_eq!(saved.secret, "ab".repeat(16));
+            assert!(saved.username.is_empty() && saved.password.is_empty());
+        } else {
+            assert!(saved.secret.is_empty());
+            assert_eq!((saved.username.as_str(), saved.password.as_str()), ("alice", "password"));
+        }
+    }
 }
 
 #[test]
@@ -197,6 +237,9 @@ fn layout_shot() {
     theme.set_flat(true);
     ui.invoke_scroll_to_bottom();
     save(&window, 1100, 800, &dir.join("shot-feed.png"));
+    ui.set_chat_open(false);
+    save(&window, 1100, 800, &dir.join("shot-empty.png"));
+    ui.set_chat_open(true);
     theme.set_horizontal(true);
     ui.invoke_scroll_to_bottom();
     for _ in 0..3 {
@@ -280,9 +323,14 @@ fn layout_shot() {
         ui.set_info_open(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-chat.png")));
         ui.set_info_open(false);
+        ui.set_saver_options(ModelRc::new(VecModel::from(look.options())));
         ui.set_settings_page("general".into());
         ui.set_settings_open(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-settings.png")));
+        ui.set_settings_page("fun".into());
+        save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-fun.png")));
+        ui.set_settings_page("about".into());
+        save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-updates.png")));
         ui.set_settings_page("main".into());
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-settings-main.png")));
         ui.set_settings_open(false);

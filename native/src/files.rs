@@ -109,9 +109,14 @@ fn safe_name(name: &str) -> String {
         .to_owned()
 }
 
-/// Downloads/Pitergram.
+pub fn downloading() -> bool {
+    JOBS.with(|jobs| jobs.borrow().values().any(|job| job.abort.is_some()))
+}
+
+/// Isolate name/size rediscovery as well as new downloads.
 fn default_dir() -> Option<PathBuf> {
-    dirs::download_dir().map(|dir| dir.join("Pitergram"))
+    let root = dirs::download_dir()?.join("Pitergram");
+    crate::accounts::folder(&root, *crate::ACCOUNT.get()?).ok()
 }
 
 fn row_of(id: i32) -> Option<MessageRow> {

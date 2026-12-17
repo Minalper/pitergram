@@ -247,6 +247,14 @@ fn forward_pick(index: i32) {
     );
 }
 
+thread_local! {
+    static SENDING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub fn sending_text() -> bool {
+    SENDING.get() != 0
+}
+
 fn send_text(text: SharedString) {
     let text = text.to_string();
     if text.trim().is_empty() {
@@ -264,6 +272,7 @@ fn send_text(text: SharedString) {
         ui.invoke_scroll_to_bottom();
     }
     with_app(|app| app.compose = Compose::None);
+    SENDING.set(SENDING.get() + 1);
     let draft = text.clone();
     let failed = move |app: &mut App, err: &oxigram_core::error::UiError| {
         app.chat_error(err);
@@ -282,6 +291,7 @@ fn send_text(text: SharedString) {
             run(
                 async move { actions::edit_message(tg(), peer, id, &text).await },
                 move |done| {
+                    SENDING.set(SENDING.get() - 1);
                     with_app(|app| match done {
                         Ok(()) => app.set_edited(peer, id, edited),
                         Err(err) => failed(app, &err),
@@ -297,6 +307,7 @@ fn send_text(text: SharedString) {
             run(
                 async move { chats::send_message(tg(), peer, &text, reply_to).await },
                 move |sent| {
+                    SENDING.set(SENDING.get() - 1);
                     with_app(|app| match sent {
                         Ok(row) => app.add_message(row),
                         Err(err) => failed(app, &err),
