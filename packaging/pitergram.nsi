@@ -9,7 +9,7 @@ Page instfiles
 Section
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File "${PAYLOAD}/*"
+  File "${PAYLOAD}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Pitergram.lnk" "$INSTDIR\Pitergram.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pitergram" "DisplayName" "Pitergram"
