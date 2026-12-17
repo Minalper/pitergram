@@ -109,6 +109,14 @@ pub async fn cached_history(
     with_db(&db, |conn| cache::load_messages(conn, peer_id, before_id, limit))
 }
 
+pub async fn cached_keyboard(
+    tg: &Telegram,
+    peer_id: i64,
+) -> Result<Option<(i32, cache::ReplyKeyboard, i32)>, UiError> {
+    let Handles { db, .. } = tg.handles().await?;
+    with_db(&db, |conn| cache::load_keyboard(conn, peer_id))
+}
+
 /// Fetches messages older than `before_id` from Telegram, newest first, and
 /// brings the cache in line with what the server returned.
 pub async fn history(
@@ -209,8 +217,17 @@ pub async fn send_message(
     text: &str,
     reply_to: Option<i32>,
 ) -> Result<MessageRow, UiError> {
-    let text = text.trim();
-    if text.is_empty() {
+    send_text(tg, peer_id, text.trim(), reply_to, false).await
+}
+
+pub async fn send_text(
+    tg: &Telegram,
+    peer_id: i64,
+    text: &str,
+    reply_to: Option<i32>,
+    literal: bool,
+) -> Result<MessageRow, UiError> {
+    if text.trim().is_empty() {
         return Err(UiError::new("MESSAGE_EMPTY", "message is empty"));
     }
     if text.encode_utf16().count() > MAX_MESSAGE_LEN {
@@ -220,7 +237,12 @@ pub async fn send_message(
     let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     // **bold**, __italic__, `code`… as typed in Telegram Desktop.
-    let (plain, entities) = crate::markup::parse(text);
+    let (plain, entities) = if literal {
+        // Bot labels are payloads, not composer markup.
+        (text.to_owned(), Vec::new())
+    } else {
+        crate::markup::parse(text)
+    };
     let message = grammers_client::message::InputMessage::new()
         .text(plain)
         .fmt_entities(entities)
@@ -1362,6 +1384,11 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         waveform: info.waveform,
         track: info.track,
         buttons: buttons(message),
+        keyboard: match &message.raw {
+            tl::enums::Message::Message(raw) if !raw.out => raw.reply_markup.as_ref()
+                .and_then(|markup| reply_keyboard(markup, raw.mentioned)),
+            _ => None,
+        },
         grouped_id: message.grouped_id().map(|id| id.to_string()),
         reply_to_id: message.reply_to_message_id(),
         entities: if message.action().is_some() {
@@ -1391,6 +1418,23 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
 
 pub fn dialog_id(id: PeerId) -> i64 {
     id.bot_api_dialog_id().unwrap_or_default()
+}
+
+fn reply_keyboard(markup: &tl::enums::ReplyMarkup, mentioned: bool) -> Option<cache::ReplyKeyboard> {
+    use tl::enums::{ButtonType, KeyboardButton, KeyboardButtonRow, ReplyMarkup};
+    match markup {
+        ReplyMarkup::ReplyKeyboardHide(h) if !h.selective || mentioned => Some(Default::default()),
+        ReplyMarkup::ReplyKeyboardMarkup(k) if !k.selective || mentioned => {
+            let rows = k.rows.iter().map(|KeyboardButtonRow::Row(row)| {
+                row.buttons.iter().map(|KeyboardButton::Button(b)| match b.r#type {
+                    ButtonType::Default => cache::ReplyKey::Text(b.text.clone()),
+                    _ => cache::ReplyKey::Unsupported(b.text.clone()),
+                }).collect::<Vec<_>>()
+            }).filter(|row| !row.is_empty()).collect();
+            Some(cache::ReplyKeyboard { single_use: k.single_use, rows })
+        }
+        _ => None,
+    }
 }
 
 /// The inline keyboard of a message, row by row.
@@ -1443,6 +1487,30 @@ pub fn preview(message: &Message) -> String {
         line = format!("[{}]", media::describe(message).kind);
     }
     line
+}
+
+#[test]
+fn keyboard_selective_and_non_text_buttons() {
+    use cache::ReplyKey::{Text, Unsupported};
+    use tl::enums::{ButtonType, ReplyMarkup};
+    let key = |text: &str, kind| tl::types::KeyboardButton {
+        style: None, text: text.into(), r#type: kind,
+    }.into();
+    let markup = ReplyMarkup::ReplyKeyboardMarkup(tl::types::ReplyKeyboardMarkup {
+        selective: true, single_use: true, resize: false, persistent: false,
+        force_reply: false, placeholder: None,
+        rows: vec![tl::types::KeyboardButtonRow { buttons: vec![
+            key("**Так**", ButtonType::Default), key("Call", ButtonType::RequestPhone),
+            key("Map", ButtonType::RequestGeoLocation),
+        ] }.into()],
+    });
+    assert_eq!(reply_keyboard(&markup, false), None);
+    let keyboard = reply_keyboard(&markup, true).unwrap();
+    assert!(keyboard.single_use);
+    assert_eq!(keyboard.rows, [vec![Text("**Так**".into()), Unsupported("Call".into()), Unsupported("Map".into())]]);
+    let hide = ReplyMarkup::ReplyKeyboardHide(tl::types::ReplyKeyboardHide { selective: true });
+    assert_eq!(reply_keyboard(&hide, false), None);
+    assert!(reply_keyboard(&hide, true).unwrap().rows.is_empty());
 }
 
 #[cfg(test)]

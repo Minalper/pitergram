@@ -32,6 +32,8 @@ pub fn mute_all() -> bool {
 /// Updates the flag and the tray menu label (call on the UI thread).
 pub fn set_mute_all(on: bool) {
     MUTE_ALL.store(on, Ordering::Relaxed);
+    #[cfg(windows)]
+    if on { crate::call_panel::ring(false); }
 }
 
 pub struct SystemNotifier;

@@ -74,18 +74,29 @@ pub enum Event {
     Encoding,
     Ready(Vec<u8>, u32),
     TooShort,
+    Unavailable,
     EncodingFailed,
     Failed,
 }
 
 #[cfg(windows)]
-pub fn record(stop: mpsc::Receiver<()>, events: &mpsc::Sender<Event>) -> Option<Event> {
+pub fn record(
+    stop: mpsc::Receiver<()>,
+    events: &mpsc::Sender<Event>,
+    microphone: &str,
+) -> Option<Event> {
     use cpal::{
         Sample, SampleFormat,
         traits::{DeviceTrait, HostTrait, StreamTrait},
     };
     use std::time::{Duration, Instant};
-    let device = cpal::default_host().default_input_device()?;
+    let device = if microphone.is_empty() {
+        cpal::default_host().default_input_device()
+    } else {
+        super::inputs::available().into_iter()
+            .find_map(|(name, device)| (name == microphone).then_some(device))
+    };
+    let Some(device) = device else { return Some(Event::Unavailable) };
     let config = device.default_input_config().ok()?;
     let format = config.sample_format();
     let channels = usize::from(config.channels());

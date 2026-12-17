@@ -7,6 +7,7 @@ import "../fonts/OpenSans-Regular.ttf";
 import "../fonts/OpenSans-SemiBold.ttf";
 // Colour country flags (Twemoji, CC-BY 4.0): Windows' emoji font has none.
 import "../fonts/OxigramFlags.ttf";
+import "../fonts/Reactions.ttf";
 
 export struct MenuEntry {
     id: string,
@@ -81,6 +82,8 @@ export struct DialogItem {
     // the preview is an unsent draft (shown after "Черновик: ")
     draft: bool,
 }
+
+export struct BotCommandRow { command: string, description: string, epoch: int }
 
 // One hit of the search inside a chat.
 export struct SearchHit {
@@ -335,6 +338,12 @@ export global Theme {
     out property <duration> transition-time: root.motion ? 130ms : 0ms;
     callback pick-accent(int);
     callback pick-font(bool);
+    in-out property <bool> can-pick-microphone;
+    in-out property <string> microphone;
+    in-out property <[string]> microphones;
+    in-out property <bool> microphone-missing;
+    callback list-microphones();
+    callback pick-microphone(string);
     out property <color> accent-text: root.light ? #ffffff : #06121f;
     out property <color> danger: root.light ? #e53935 : #ff6b6b;
     out property <color> bubble-in: root.light ? #ffffff : #182533;
@@ -1048,6 +1057,39 @@ component Meta inherits HorizontalLayout {
             count: root.m.ticks;
             tint: root.m.ticks > 1 && !root.on-media ? Theme.read-tick : root.tint;
         }
+    }
+}
+
+component ReactionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> arrow: false;
+    in property <string> description: label;
+    in property <bool> mine;
+    callback pick();
+    height: 34px;
+    border-radius: 16px;
+    background: mine ? #3a6ea5 : hit.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: description;
+    accessible-action-default => { root.pick(); }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pick(); }
+    }
+    if root.arrow: Path {
+        width: 16px; height: 16px;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        viewbox-width: 16; viewbox-height: 16;
+        stroke: Theme.text; stroke-width: 2px;
+        commands: root.label == "↑" ? "M2 11L8 5L14 11" : "M2 5L8 11L14 5";
+    }
+    if !root.arrow: Text {
+        text: root.label;
+        font-family: "Segoe UI Emoji";
+        color: root.mine ? white : Theme.text;
+        font-size: 19px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -2816,6 +2858,27 @@ component SettingsCard inherits Rectangle {
     }
 }
 
+component MicrophoneChoice inherits Rectangle {
+    in property <string> device;
+    property <bool> selected: Theme.microphone == root.device;
+    accessible-role: button;
+    accessible-label: caption.text;
+    accessible-action-default => { Theme.pick-microphone(root.device); }
+    height: max(40px, caption.preferred-height + 12px);
+    border-radius: 10px;
+    background: root.selected ? Theme.accent : area.has-hover ? Theme.hover : transparent;
+    caption := Text {
+        x: 8px; width: parent.width - 16px;
+        text: root.device == "" ? @tr("System default") : root.device;
+        color: root.selected ? Theme.accent-text : Theme.text;
+        wrap: word-wrap; vertical-alignment: center;
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Theme.pick-microphone(root.device); }
+    }
+}
+
 component SettingsPanel inherits Rectangle {
     in-out property <string> page: "main";
     // "Язык": the current choice
@@ -2909,7 +2972,7 @@ component SettingsPanel inherits Rectangle {
             }
 
             Text {
-                text: root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "fun" ? @tr("Fun") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
+                text: root.page == "microphone" ? @tr("Microphone") : root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "fun" ? @tr("Fun") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 600;
@@ -3001,6 +3064,19 @@ component SettingsPanel inherits Rectangle {
                     }
                 }
 
+                if Theme.can-pick-microphone: SettingsRow {
+                    label: @tr("Microphone");
+                    value: Theme.microphone == "" ? @tr("System default") : Theme.microphone;
+                    tint: Theme.accent;
+                    icon: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4";
+                    accessible-role: button;
+                    accessible-label: self.label + ": " + self.value;
+                    accessible-action-default => { self.clicked(); }
+                    clicked => {
+                        Theme.list-microphones();
+                        root.page = "microphone";
+                    }
+                }
                 SettingsRow {
                     label: @tr("Data and Storage");
                     value: root.cache-text;
@@ -3275,6 +3351,19 @@ component SettingsPanel inherits Rectangle {
                         root.cycle-text-size();
                     }
                 }
+            }
+
+            if root.page == "microphone": SettingsCard {
+                Text {
+                    text: @tr("For voice messages and calls");
+                    color: Theme.dim; wrap: word-wrap;
+                }
+                if Theme.microphone-missing || Theme.microphones.length == 0: Text {
+                    text: @tr("Microphone unavailable or ambiguous. Choose another in settings.");
+                    color: Theme.danger; wrap: word-wrap;
+                }
+                MicrophoneChoice { device: ""; }
+                for mic in Theme.microphones: MicrophoneChoice { device: mic; }
             }
 
             if root.page == "data": SettingsCard {
@@ -3567,6 +3656,15 @@ export component AppWindow inherits Window {
     in property <bool> voice-incoming;
     in property <string> voice-id;
     in property <string> voice-status;
+    in property <string> voice-name;
+    in-out property <string> voice-time;
+    callback voice-tick(string) -> string;
+    out property <length> call-height: root.voice-id != "" && root.stage == "ready" ? 66px : 0px;
+    Timer {
+        running: root.call-height > 0px && root.voice-time != "";
+        interval: 1s;
+        triggered => { root.voice-time = root.voice-tick(root.voice-id); }
+    }
     callback voice-dial();
     callback voice-action(string, bool);
     in property <string> chat-initial;
@@ -3607,10 +3705,32 @@ export component AppWindow inherits Window {
     callback folder-action(string, FolderOptions);
 
     // Unsent text of the open chat; Rust keeps it per chat
+    in-out property <int> keyboard-id;
+    in-out property <int> keyboard-used;
+    in-out property <bool> keyboard-open;
+    in property <[ButtonRow]> keyboard-rows;
+    out property <bool> keyboard-enabled: root.keyboard-id > 0 && root.stage == "ready" && root.chat-open
+        && root.chat-can-post && !root.detached && !root.select-mode && root.bar-mode != "edit";
+    callback press-reply-key(int, int, int);
     in-out property <length> composer-max-height: 140px;
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+    in property <bool> commands-allowed;
+    out property <bool> commands-enabled: root.commands-allowed && root.chat-open && root.chat-can-post && root.stage == "ready" && root.bar-mode != "edit" && !root.select-mode;
+    in-out property <bool> commands-open;
+    in-out property <int> commands-epoch;
+    in-out property <[BotCommandRow]> command-rows;
+    in-out property <string> commands-status;
+    callback load-commands();
+    callback pick-command(int, int);
+    public function close-commands() {
+        root.commands-open = false;
+        root.command-rows = [];
+        root.commands-status = "";
+    }
+    changed commands-enabled => { if (!root.commands-enabled) { root.close-commands(); } }
+
 
     in property <bool> stories-open;
     in property <[string]> stories-list;
@@ -3666,6 +3786,7 @@ export component AppWindow inherits Window {
     callback menu-pick(string);
     // Quick reactions on top of a message's menu, the own one marked
     in property <[string]> menu-reactions;
+    in-out property <bool> menu-expanded;
     in property <string> menu-reaction-mine;
     callback menu-react(string);
     callback react(int, string);
@@ -4146,6 +4267,8 @@ export component AppWindow inherits Window {
             }
             if (root.stories-open) {
                 root.stories-back();
+            } else if (root.menu-open && root.menu-expanded) {
+                root.menu-expanded = false;
             } else if (root.menu-open) {
                 root.menu-open = false;
             } else if (root.send-open) {
@@ -4170,6 +4293,8 @@ export component AppWindow inherits Window {
                 root.settings-open = false;
             } else if (root.drawer-open) {
                 root.drawer-open = false;
+            } else if (root.commands-open) {
+                root.close-commands();
             } else if (root.select-mode) {
                 root.select-cancel();
             } else if (root.bar-mode != "") {
@@ -4255,6 +4380,8 @@ export component AppWindow inherits Window {
 
     HorizontalLayout {
         visible: root.stage == "ready";
+        y: root.call-height;
+        height: root.height - root.call-height;
 
         // ---- Left pane: search and chats
         Rectangle {
@@ -5610,6 +5737,42 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    if root.commands-enabled && root.commands-open: Rectangle {
+                        x: parent.side;
+                        y: -self.height;
+                        width: parent.width - 2 * parent.side;
+                        height: 40px + min(4, root.command-rows.length) * 48px;
+                        background: Theme.raised;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        TouchArea { }
+                        Text {
+                            x: 12px; width: parent.width - 102px; height: 40px; y: 0;
+                            text: root.commands-status == "loading" ? @tr("Loading…") : root.commands-status == "error" ? @tr("Could not load commands") : root.command-rows.length == 0 ? @tr("No bot commands") : @tr("Bot commands");
+                            color: Theme.text; overflow: elide;
+                        }
+                        Button {
+                            x: parent.width - 88px; y: 8px; width: 84px;
+                            kind: "link"; text: @tr("Close");
+                            clicked => { root.close-commands(); }
+                        }
+                        if root.command-rows.length > 0: ListView {
+                            y: 40px; height: parent.height - 40px; width: parent.width;
+                            for row[index] in root.command-rows: Rectangle {
+                                height: 48px;
+                                background: choose.has-hover ? Theme.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: row.command + " " + row.description;
+                                accessible-action-default => { root.pick-command(index, row.epoch); }
+                                Text { x: 12px; y: 3px; width: parent.width - 24px; height: 20px; color: Theme.accent; text: row.command; overflow: elide; }
+                                Text { x: 12px; y: 24px; width: parent.width - 24px; height: 20px; color: Theme.dim; text: row.description; overflow: elide; }
+                                choose := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.pick-command(index, row.epoch); }
+                                }
+                            }
+                        }
+                    }
                     bar := HorizontalLayout {
                         x: parent.side;
                         y: parent.strip;
@@ -5642,6 +5805,16 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        if root.commands-enabled: VerticalLayout {
+                            alignment: end;
+                            Button {
+                                width: 32px; kind: "ghost"; text: "/";
+                                accessible-role: button;
+                                accessible-label: @tr("Bot commands");
+                                accessible-action-default => { root.load-commands(); }
+                                clicked => { root.load-commands(); }
+                            }
+                        }
                         Rectangle {
                             horizontal-stretch: 1;
                             property <length> max-h: root.composer-expanded ? max(220px, root.height * 0.55) : root.composer-max-height;
@@ -5686,6 +5859,13 @@ export component AppWindow inherits Window {
                                             }
                                             root.typing-pulse = Theme.motion ? 1 : 0;
                                             root.composer-changed(self.text);
+                                        }
+                                        edited => {
+                                            if (self.text == "/" && root.commands-enabled && !root.commands-open) {
+                                                root.load-commands();
+                                            } else if (self.text != "/" && root.commands-open) {
+                                                root.close-commands();
+                                            }
                                         }
                                         cursor-position-changed(cursor-pos) => {
                                             if (cursor-pos.y + 22px + composer-scroll.content-y > composer-scroll.height) {
@@ -5805,6 +5985,45 @@ export component AppWindow inherits Window {
                                     size: 20px;
                                     tint: Theme.accent-text;
                                     commands: "M3 20.5v-7l10-1.5-10-1.5v-7L22 12 3 20.5z";
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.keyboard-enabled: Rectangle {
+                    height: 32px + (root.keyboard-open ? min(root.height * 0.24, root.keyboard-rows.length * 42px) : 0px);
+                    background: Theme.raised;
+                    property <length> side: max(12px, (self.width - Theme.column) / 2 + 16px);
+                    Button {
+                        y: 4px; width: parent.width; kind: "link";
+                        text: root.keyboard-open ? @tr("Hide bot keyboard") : @tr("Show bot keyboard");
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-action-default => { root.keyboard-open = !root.keyboard-open; }
+                        clicked => { root.keyboard-open = !root.keyboard-open; }
+                    }
+                    if root.keyboard-open: ListView {
+                        x: parent.side; y: 32px;
+                        width: parent.width - 2 * parent.side;
+                        height: parent.height - 32px;
+                        for row in root.keyboard-rows: HorizontalLayout {
+                            height: 42px; spacing: 4px; padding-bottom: 4px;
+                            for key in row.items: Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 8px;
+                                background: press.has-hover ? Theme.hover : Theme.input;
+                                accessible-role: button;
+                                accessible-label: key.text;
+                                accessible-action-default => { root.press-reply-key(root.keyboard-id, key.row, key.col); }
+                                press := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.press-reply-key(root.keyboard-id, key.row, key.col); }
+                                }
+                                Text {
+                                    x: 4px; width: max(0px, parent.width - 8px); height: parent.height;
+                                    text: key.text; color: Theme.text; overflow: elide;
+                                    font-size: 14px * Theme.scale;
+                                    horizontal-alignment: center; vertical-alignment: center;
                                 }
                             }
                         }
@@ -7421,7 +7640,7 @@ export component AppWindow inherits Window {
     }
 
     // ---- Context menu
-    if root.menu-open: TouchArea {
+    if root.menu-open && root.stage == "ready": TouchArea {
         width: parent.width;
         height: parent.height;
         pointer-event(event) => {
@@ -7434,84 +7653,96 @@ export component AppWindow inherits Window {
             accept
         }
     }
-    if root.menu-open: Rectangle {
-        width: max(220px, 220px * Theme.scale);
-        height: menu-column.preferred-height + 10px;
+    if root.menu-open && root.stage == "ready": Rectangle {
+        property <int> quick: min(7, root.menu-reactions.length);
+        property <length> header: self.quick > 0 ? 38px : 0px;
+        property <length> grid-height: ceil((root.menu-reactions.length - self.quick) / 7) * 36px;
+        width: min(root.width - 8px, max(self.quick > 0 ? 274px : 220px, 220px * Theme.scale));
+        height: min(root.height - 8px, self.header + 10px + (root.menu-expanded ? min(252px, self.grid-height) : menu-column.preferred-height));
         x: max(4px, min(root.menu-x, root.width - self.width - 4px));
         y: max(4px, min(root.menu-y, root.height - self.height - 4px));
         background: Theme.menu;
         border-radius: 10px;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000073;
-        menu-column := VerticalLayout {
-            padding: 5px;
-            if root.menu-reactions.length > 0: HorizontalLayout {
-                spacing: 1px;
-                padding-bottom: 4px;
-                for emoji in root.menu-reactions: Rectangle {
-                    width: 29px;
-                    height: 32px;
-                    border-radius: 16px;
-                    background: emoji == root.menu-reaction-mine ? #3a6ea5 : quick-touch.has-hover ? Theme.hover : transparent;
-                    quick-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.menu-open = false;
-                            root.menu-react(emoji);
-                        }
-                    }
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: emoji;
-                        font-size: 18px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
+        HorizontalLayout {
+            x: 5px; y: 5px; width: parent.width - 10px; height: parent.header;
+            for index in parent.quick: ReactionButton {
+                label: root.menu-reactions[index];
+                mine: self.label == root.menu-reaction-mine;
+                pick => { root.menu-open = false; root.menu-react(self.label); }
             }
-            for entry in root.menu-items: Rectangle {
-                height: entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
-                if entry.id == "-": Rectangle {
-                    y: 4px;
-                    height: 1px;
-                    background: Theme.hover;
-                }
-                if entry.id != "-": Rectangle {
-                    border-radius: 6px;
-                    background: item-touch.has-hover ? Theme.hover : transparent;
-                    item-touch := TouchArea {
-                        clicked => {
-                            root.menu-open = false;
-                            root.menu-pick(entry.id);
-                        }
+            if root.menu-reactions.length > 7: ReactionButton {
+                arrow: true;
+                label: root.menu-expanded ? "↑" : "↓";
+                description: root.menu-expanded ? @tr("Fewer reactions") : @tr("More reactions");
+                pick => { root.menu-expanded = !root.menu-expanded; }
+            }
+        }
+        if root.menu-expanded: ScrollView {
+            x: 5px; y: parent.header + 5px;
+            width: parent.width - 10px; height: parent.height - parent.header - 10px;
+            content-height: parent.grid-height;
+            mouse-drag-pan-enabled: true;
+            for index in root.menu-reactions.length - 7: ReactionButton {
+                width: (parent.width - 16px) / 7;
+                x: mod(index, 7) * self.width;
+                y: floor(index / 7) * 36px;
+                label: root.menu-reactions[index + 7];
+                mine: self.label == root.menu-reaction-mine;
+                pick => { root.menu-open = false; root.menu-react(self.label); }
+            }
+        }
+        ScrollView {
+            visible: !root.menu-expanded;
+            x: 5px; y: parent.header + 5px;
+            width: parent.width - 10px; height: parent.height - parent.header - 10px;
+            content-height: menu-column.preferred-height;
+            mouse-drag-pan-enabled: true;
+            menu-column := VerticalLayout {
+                for entry in root.menu-items: Rectangle {
+                    height: entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
+                    if entry.id == "-": Rectangle {
+                        y: 4px;
+                        height: 1px;
+                        background: Theme.hover;
                     }
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 10px;
-                        alignment: start;
-                        Path {
-                            width: 18px;
-                            height: 18px;
-                            y: (parent.height - self.height) / 2;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
-                            commands: entry.icon;
-                            fill: transparent;
-                            stroke: entry.danger ? Theme.danger : Theme.dim;
-                            stroke-width: 1.8px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
+                    if entry.id != "-": Rectangle {
+                        border-radius: 6px;
+                        background: item-touch.has-hover ? Theme.hover : transparent;
+                        item-touch := TouchArea {
+                            clicked => {
+                                root.menu-open = false;
+                                root.menu-pick(entry.id);
+                            }
                         }
 
-                        Text {
-                            text: entry.label;
-                            color: entry.danger ? Theme.danger : Theme.text;
-                            font-size: 15px * Theme.scale;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            alignment: start;
+                            Path {
+                                width: 18px;
+                                height: 18px;
+                                y: (parent.height - self.height) / 2;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: entry.icon;
+                                fill: transparent;
+                                stroke: entry.danger ? Theme.danger : Theme.dim;
+                                stroke-width: 1.8px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+
+                            Text {
+                                text: entry.label;
+                                color: entry.danger ? Theme.danger : Theme.text;
+                                font-size: 15px * Theme.scale;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
                 }
@@ -7519,21 +7750,47 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.voice-id != "" && root.stage == "ready": Rectangle {
-        height: 52px;
+    if root.call-height > 0px: strip := Rectangle {
+        height: root.call-height;
         y: 0;
-        background: Theme.raised;
+        background: @linear-gradient(105deg, #103735, #145048, #182a38);
+        property <int> phase;
+        Timer {
+            running: Theme.motion && root.voice-time == "";
+            interval: 80ms;
+            triggered => { strip.phase = mod(strip.phase + 24, 360); }
+        }
         TouchArea { }
         HorizontalLayout {
-            padding: 8px;
-            spacing: 8px;
-            Text {
-                text: root.voice-status;
-                color: Theme.text;
-                font-size: 15px * Theme.scale;
-                vertical-alignment: center;
-                overflow: elide;
+            padding: 10px;
+            spacing: 12px;
+            Rectangle {
+                width: 46px; height: 46px;
+                border-radius: 23px;
+                background: #86ffd526;
+                for i in 5: Rectangle {
+                    width: 4px;
+                    x: 9px + i * 6px;
+                    height: 24px - abs(i - 2) * 7px + (Theme.motion && root.voice-time == "" ? 6px * sin((strip.phase + i * 55) * 1deg) : 0px);
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 2px;
+                    background: #92ffcc;
+                }
+            }
+            VerticalLayout {
                 horizontal-stretch: 1;
+                Text {
+                    text: root.voice-name; font-weight: 600; color: white;
+                    font-size: 16px; overflow: elide; vertical-alignment: center;
+                }
+                Text {
+                    text: root.voice-status; color: #baf3df;
+                    font-size: 14px; overflow: elide; vertical-alignment: center;
+                }
+            }
+            if root.voice-time != "": Text {
+                text: root.voice-time; color: white; font-size: 16px;
+                vertical-alignment: center;
             }
             if root.voice-incoming: Button {
                 width: 120px;

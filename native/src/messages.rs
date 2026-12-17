@@ -255,6 +255,18 @@ pub fn sending_text() -> bool {
     SENDING.get() != 0
 }
 
+/// Account switching waits for composer sends and bot keyboard replies alike.
+pub(crate) fn run_send<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+    done: impl FnOnce(T) + Send + 'static,
+) {
+    SENDING.set(SENDING.get() + 1);
+    run(work, move |result| {
+        SENDING.set(SENDING.get() - 1);
+        done(result);
+    });
+}
+
 fn send_text(text: SharedString) {
     let text = text.to_string();
     if text.trim().is_empty() {
@@ -272,7 +284,6 @@ fn send_text(text: SharedString) {
         ui.invoke_scroll_to_bottom();
     }
     with_app(|app| app.compose = Compose::None);
-    SENDING.set(SENDING.get() + 1);
     let draft = text.clone();
     let failed = move |app: &mut App, err: &oxigram_core::error::UiError| {
         app.chat_error(err);
@@ -288,10 +299,9 @@ fn send_text(text: SharedString) {
     match compose {
         Compose::Edit(id) => {
             let edited = text.trim().to_owned();
-            run(
+            run_send(
                 async move { actions::edit_message(tg(), peer, id, &text).await },
                 move |done| {
-                    SENDING.set(SENDING.get() - 1);
                     with_app(|app| match done {
                         Ok(()) => app.set_edited(peer, id, edited),
                         Err(err) => failed(app, &err),
@@ -304,10 +314,9 @@ fn send_text(text: SharedString) {
                 Compose::Reply(id) => Some(id),
                 _ => thread,
             };
-            run(
+            run_send(
                 async move { chats::send_message(tg(), peer, &text, reply_to).await },
                 move |sent| {
-                    SENDING.set(SENDING.get() - 1);
                     with_app(|app| match sent {
                         Ok(row) => app.add_message(row),
                         Err(err) => failed(app, &err),

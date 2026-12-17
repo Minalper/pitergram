@@ -302,9 +302,10 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
                             if open {
                                 app.chat = None;
                                 // Late replies for this chat are dropped.
-                                app.generation += 1;
+                                app.change_chat_generation();
                                 app.set_messages(Vec::new());
                                 if let Some(ui) = app.ui.upgrade() {
+                                    ui.invoke_close_commands();
                                     ui.set_chat_open(false);
                                 }
                             }

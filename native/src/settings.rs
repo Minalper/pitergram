@@ -58,6 +58,7 @@ pub struct Settings {
     pub flat: bool,
     pub horizontal: bool,
     pub font_family: String,
+    pub microphone: String,
     /// "small", "normal" or "large" message text.
     #[serde(rename = "textSize")]
     pub text_size: String,
@@ -104,6 +105,7 @@ impl Default for Settings {
             update_checked: 0,
             auto_lock: 60,
             language: String::new(),
+            microphone: String::new(),
             player_volume: 1.0,
             player_repeat: "off".to_owned(),
             ui_scale: None,
@@ -256,6 +258,31 @@ pub fn wire(window: &AppWindow) {
     });
     #[cfg(windows)]
     {
+        theme.set_can_pick_microphone(true);
+        let microphone = with_app(|app| app.settings.microphone.clone()).unwrap_or_default();
+        crate::tg().ui.set_microphone(microphone.clone());
+        theme.set_microphone(microphone.into());
+        theme.on_list_microphones(|| {
+            let Some(window) = ui() else { return };
+            let theme = window.global::<crate::Theme>();
+            let names: Vec<slint::SharedString> = crate::recording::inputs::available()
+                .into_iter().map(|(name, _)| name.into()).collect();
+            let current = theme.get_microphone();
+            theme.set_microphone_missing(!current.is_empty() && !names.contains(&current));
+            theme.set_microphones(ModelRc::new(VecModel::from(names)));
+        });
+        theme.on_pick_microphone(|name| {
+            with_app(|app| {
+                app.settings.microphone = name.to_string();
+                app.settings.save();
+                crate::tg().ui.set_microphone(app.settings.microphone.clone());
+            });
+            if let Some(window) = ui() {
+                let theme = window.global::<crate::Theme>();
+                theme.set_microphone(name);
+                theme.set_microphone_missing(false);
+            }
+        });
         theme.set_can_pick_font(true);
         theme.on_pick_font(|reset| {
             let family = if reset { Settings::default().font_family }
@@ -465,6 +492,7 @@ mod tests {
         assert!(!loaded.avatars);
         assert!(!loaded.prefetch_chats && !loaded.custom_emoji);
         assert!(!loaded.autoload_images && !loaded.autoplay_gifs);
+        assert!(loaded.microphone.is_empty());
         assert!(loaded.animations);
         assert!(!loaded.flat && !loaded.horizontal);
         assert_eq!(loaded.accent, 2);
@@ -482,6 +510,7 @@ mod tests {
         s.horizontal = true;
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("rainbow") && !json.contains("chaos"));
+        s.microphone = "USB Мікрофон".into();
         s.font_family = "Georgia".into();
         s.save_to(&dir);
         assert_eq!(Settings::load_from(&dir), s);

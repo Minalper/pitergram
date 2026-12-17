@@ -52,13 +52,36 @@ fn separator() -> MenuEntry {
     entry("-", "", "")
 }
 
+impl crate::App {
+    // Message IDs can be reused by the next chat, including after a lock.
+    pub(crate) fn change_chat_generation(&mut self) {
+        self.generation += 1;
+        self.allowed = crate::reactions::Allowed::Unknown;
+        self.pending_reactions.clear();
+        self.menu_target = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_menu_open(false);
+            ui.set_menu_expanded(false);
+            ui.set_menu_items(ModelRc::default());
+            ui.set_menu_reactions(ModelRc::default());
+            ui.set_menu_reaction_mine(Default::default());
+        }
+    }
+}
+
 pub(crate) fn show(items: Vec<MenuEntry>, target: MenuTarget, x: f32, y: f32) {
     with_app(|app| {
         app.menu_target = Some(target);
         if let Some(ui) = app.ui.upgrade() {
             ui.set_menu_items(ModelRc::new(VecModel::from(items)));
             // The quick reactions row belongs to message menus only.
+            ui.set_menu_expanded(false);
+            ui.set_menu_reaction_mine(Default::default());
             ui.set_menu_reactions(ModelRc::default());
+            if let MenuTarget::Message(id) = target {
+                crate::reactions::load_allowed(app);
+                crate::reactions::fill_menu(app, &ui, id);
+            }
             ui.set_menu_x(x);
             ui.set_menu_y(y);
             ui.set_menu_open(true);
@@ -158,9 +181,6 @@ pub fn wire(ui: &AppWindow) {
             items.push(danger("delete", &tr!("Delete"), DELETE));
         }
         show(items, MenuTarget::Message(id), x, y);
-        if let Some(ui) = crate::ui() {
-            crate::reactions::fill_menu(&ui, id);
-        }
     });
 
     ui.on_menu_pick(|id| {

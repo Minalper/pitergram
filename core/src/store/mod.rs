@@ -14,7 +14,7 @@ use rusqlite::Connection;
 /// serializes writers anyway, and one connection keeps one page cache.
 pub type Db = Arc<Mutex<Connection>>;
 
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Db> {
     let path = path.as_ref();
@@ -187,7 +187,9 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
                 PRIMARY KEY (peer_id));",
         )?;
     }
-    if version < SCHEMA_VERSION {
+    if version == 16 {
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN keyboard TEXT")?;
+    } else {
         tx.execute_batch(chats::SCHEMA)?;
     }
     // PRAGMA arguments cannot be bound; the value is a constant, not user input.
@@ -259,6 +261,16 @@ mod tests {
         drop(db);
         drop(holder);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keyboard_migration_preserves_existing_messages() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE messages (id INTEGER PRIMARY KEY);
+                            INSERT INTO messages VALUES (42); PRAGMA user_version = 16;").unwrap();
+        migrate(&mut conn).unwrap();
+        let id: i32 = conn.query_row("SELECT id FROM messages WHERE keyboard IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(id, 42);
     }
 
     #[test]

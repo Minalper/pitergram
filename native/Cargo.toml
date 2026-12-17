@@ -1,6 +1,6 @@
 [package]
 name = "oxigram-native"
-version = "0.3.0"
+version = "0.4.0"
 description = "Pitergram with a native window: no WebView"
 authors = ["Timon2306"]
 license = "MIT"
@@ -64,6 +64,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Media_MediaFoundation",
+    "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_Security",
     "Win32_System_Registry",

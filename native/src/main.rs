@@ -13,8 +13,11 @@ mod accounts;
 mod audio;
 mod autostart;
 mod buttons;
+#[cfg(windows)]
+mod call_panel;
 mod contacts;
 mod context_menu;
+mod bot_commands;
 mod drafts;
 mod files;
 mod folders;
@@ -59,7 +62,7 @@ use std::time::Duration;
 
 use oxigram_core::chats;
 use oxigram_core::error::UiError;
-use oxigram_core::store::chats::{DialogRow, MessageRow};
+use oxigram_core::store::chats::{DialogRow, MessageRow, ReplyKeyboard};
 use oxigram_core::tg::{Telegram, UiState};
 use oxigram_core::{tr, trn};
 use oxigram_core::updates::{EventSink, UiEvent};
@@ -127,6 +130,8 @@ struct App {
     thread: Option<i32>,
     /// The open chat's messages, oldest first, one per row of `message_model`.
     messages: Vec<MessageRow>,
+    keyboard: Option<(i32, ReplyKeyboard, i32)>,
+    keyboard_revision: u64,
     message_model: Rc<VecModel<MessageItem>>,
     history_done: bool,
     history_loading: bool,
@@ -153,6 +158,7 @@ struct App {
     emoji: reactions::Emoji,
     /// Which reactions the open chat allows.
     allowed: reactions::Allowed,
+    pending_reactions: HashSet<i32>,
     /// Width of the widest bubble, for wrapping reaction chips.
     reaction_width: f32,
     /// Bubbles picked in selection mode, by their first message's ID.
@@ -349,6 +355,8 @@ fn main() {
             chat: None,
             thread: None,
             messages: Vec::new(),
+            keyboard: None,
+            keyboard_revision: 0,
             message_model,
             history_done: false,
             history_loading: false,
@@ -366,6 +374,7 @@ fn main() {
             viewer: None,
             emoji: reactions::Emoji::default(),
             allowed: reactions::Allowed::default(),
+            pending_reactions: HashSet::new(),
             reaction_width: 300.0,
             selected: Vec::new(),
             search: search::State::new(&ui),
@@ -516,6 +525,7 @@ fn main() {
     proxy::wire(&ui);
     folders::wire(&ui);
     drafts::wire(&ui);
+    bot_commands::wire(&ui);
     contacts::wire(&ui);
     stories::wire(&ui);
     profile::wire(&ui);
@@ -633,12 +643,13 @@ fn forget_view() {
     with_app(|app| {
         app.pending = None;
         app.chat = None;
-        app.generation += 1;
+        app.change_chat_generation();
         app.dialogs.clear();
         app.local_pins.clear();
         app.shown.clear();
         app.dialog_model.set_vec(Vec::new());
         app.messages.clear();
+        app.refresh_keyboard();
         app.message_model.set_vec(Vec::new());
         app.thumbs.clear();
         app.avatars.clear();
@@ -657,8 +668,16 @@ fn forget_view() {
         if let Some(ui) = app.ui.upgrade() {
             app.search.reset(&ui);
             ui.set_pinned_text(SharedString::new());
+            #[cfg(windows)]
+            {
+                call_panel::ring(false);
+                ui.set_voice_time(call_panel::update(0, false));
+            }
+            ui.set_voice_name(SharedString::new());
+            ui.set_voice_incoming(false);
             ui.set_voice_id(SharedString::new());
             ui.set_voice_status(SharedString::new());
+            ui.invoke_close_commands();
             ui.set_chat_open(false);
             ui.set_settings_open(false);
             ui.set_drawer_open(false);
@@ -792,6 +811,7 @@ fn show_state(result: Result<UiState, UiError>) {
 fn wire_main(ui: &AppWindow) {
     #[cfg(windows)]
     {
+        ui.on_voice_tick(|id| call_panel::update(id.parse().unwrap_or_default(), false));
         ui.on_voice_dial(|| {
             if let Some(user) = with_app(|app| app.chat).flatten() {
                 run(oxigram_core::calls::dial(tg(), user), |result| {
@@ -802,7 +822,7 @@ fn wire_main(ui: &AppWindow) {
         ui.on_voice_action(|id, answer| {
             if let Ok(id) = id.parse::<i64>() {
                 let sent = if answer { tg().ui.answer_call(id) } else { tg().ui.end_call(id) };
-                if !sent { menus::toast(tr!("Call service unavailable")); }
+                if sent { call_panel::ring(false); } else { menus::toast(tr!("Call service unavailable")); }
             }
         });
     }
@@ -839,7 +859,7 @@ fn wire_main(ui: &AppWindow) {
         pictures::close_viewer();
         with_app(|app| {
             app.chat = None;
-            app.generation += 1;
+            app.change_chat_generation();
             app.compose = messages::Compose::None;
             app.thumbs.clear();
             app.selected.clear();
@@ -852,6 +872,7 @@ fn wire_main(ui: &AppWindow) {
             if let Some(ui) = app.ui.upgrade() {
                 app.search.reset(&ui);
                 ui.set_pinned_text(SharedString::new());
+                ui.invoke_close_commands();
                 ui.set_chat_open(false);
                 ui.set_info_open(false);
                 ui.set_bar_mode(SharedString::new());
@@ -1147,8 +1168,9 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
         app.nav_history.visit(channel_peer, Some(post_id));
         app.chat = Some(discussion_peer);
         app.thread = Some(thread_id);
-        app.generation += 1;
+        app.change_chat_generation();
         app.messages.clear();
+        app.refresh_keyboard();
         app.message_model.clear();
         app.thumbs.clear();
         app.replies.clear();
@@ -1170,19 +1192,21 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
             ui.set_chat_has_photo(false);
             ui.set_chat_subtitle(SharedString::new());
             ui.set_chat_error(SharedString::new());
+            ui.set_commands_allowed(true);
             ui.set_chat_can_post(true);
+            ui.invoke_close_commands();
             ui.set_chat_open(true);
             ui.set_history_loading(true);
             ui.invoke_set_composer(SharedString::new());
             ui.invoke_scroll_to_bottom();
             ui.invoke_focus_composer();
         }
-        app.allowed = reactions::Allowed::Unknown;
         app.generation
     }) else {
         return;
     };
     tg().ui.set_active_chat(Some(discussion_peer));
+    with_app(reactions::load_allowed);
     run(
         async move { chats::replies(tg(), discussion_peer, thread_id, None, HISTORY_PAGE).await },
         move |page| {
@@ -1273,8 +1297,9 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
         };
         app.chat = Some(peer);
         app.thread = None;
-        app.generation += 1;
+        app.change_chat_generation();
         app.messages.clear();
+        app.refresh_keyboard();
         app.message_model.clear();
         app.thumbs.clear();
         app.replies.clear();
@@ -1303,6 +1328,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             app.show_subtitle(&ui, None);
             ui.set_chat_error(SharedString::new());
             app.show_chat_rights(&ui);
+            ui.invoke_close_commands();
             ui.set_chat_open(true);
             ui.set_history_loading(true);
             // Its draft, if the chat has one.
@@ -1319,7 +1345,6 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
                 ui.invoke_focus_keys();
             }
         }
-        app.allowed = reactions::Allowed::Unknown;
         app.refresh_dialogs();
         (app.generation, unread_after)
     }) else {
@@ -1327,7 +1352,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
     };
     picker::reset();
     pinned::load(peer);
-    reactions::load_allowed(peer, generation);
+    with_app(reactions::load_allowed);
     profile::chat_changed();
     tg().ui.set_active_chat(Some(peer));
     request_avatar(peer);
@@ -1677,6 +1702,7 @@ impl App {
         };
         ui.set_chat_join(join.as_str().into());
         ui.set_chat_can_post(join.is_empty() && dialog.is_none_or(|d| d.can_post));
+        ui.set_commands_allowed(dialog.is_some_and(|d| d.kind == "group" || (d.kind == "user" && d.bot)));
         ui.set_chat_muted(dialog.is_some_and(|d| d.muted));
     }
 
@@ -1908,6 +1934,7 @@ impl App {
 
     fn set_messages_at(&mut self, rows: Vec<MessageRow>, jump_after: Option<i32>) {
         self.messages = rows;
+        self.refresh_keyboard();
         let items: Vec<MessageItem> = (0..self.messages.len()).map(|i| self.item(i)).collect();
         self.message_model.set_vec(items);
         if let Some(ui) = self.ui.upgrade() {
@@ -1933,6 +1960,7 @@ impl App {
         let count = older.len();
         older.append(&mut self.messages);
         self.messages = older;
+        self.refresh_keyboard();
         for i in (0..count).rev() {
             self.message_model.insert(0, self.item(i));
         }
@@ -1947,6 +1975,7 @@ impl App {
         }
         if let Some(index) = self.messages.iter().position(|m| m.id == row.id) {
             self.messages[index] = row;
+            self.refresh_keyboard();
             self.refresh_row(index);
             return;
         }
@@ -1964,7 +1993,9 @@ impl App {
         if !row.outgoing && !same_album && let Some(ui) = self.ui.upgrade() {
             ui.invoke_arrive(row.id);
         }
+        let keyboard_changed = row.keyboard.is_some() || row.outgoing;
         self.messages.push(row);
+        if keyboard_changed { self.refresh_keyboard(); }
         let index = self.messages.len() - 1;
         self.message_model.push(self.item(index));
         // The previous bubble may no longer be the last of its run.
@@ -1991,6 +2022,8 @@ impl App {
             self.refresh_row(index);
             removed = true;
         }
+        // A source, hide or single-use reply can be outside the loaded page.
+        self.refresh_keyboard();
         self.selected.retain(|id| !ids.contains(id));
         if removed && stick && let Some(ui) = self.ui.upgrade() {
             ui.invoke_scroll_to_bottom();
@@ -2003,9 +2036,12 @@ impl App {
         for event in events {
             match event {
                 #[cfg(windows)]
-                UiEvent::Voice { id, user, status, incoming, failure } => {
+                UiEvent::Voice { id, user, status, incoming, connected, failure } => {
                     if let Some(ui) = self.ui.upgrade() {
+                        if incoming || ui.get_voice_incoming() { call_panel::ring(incoming); }
                         ui.set_voice_incoming(incoming);
+                        ui.set_voice_time(call_panel::update(id, connected));
+                        ui.set_voice_name(SharedString::new());
                         if id == 0 {
                             ui.set_voice_id(SharedString::new());
                             ui.set_voice_status(SharedString::new());
@@ -2016,7 +2052,8 @@ impl App {
                             let name = self.dialog(user).map(format::dialog_title)
                                 .filter(|s| !s.is_empty()).unwrap_or_else(|| user.to_string());
                             ui.set_voice_id(id.to_string().into());
-                            ui.set_voice_status(format!("{status} · {name}").into());
+                            ui.set_voice_name(name.into());
+                            ui.set_voice_status(status.into());
                         }
                     }
                 }
@@ -2095,6 +2132,8 @@ impl App {
                     }
                     if self.messages.iter().any(|m| m.id == message.id) {
                         self.add_message(message);
+                    } else if self.chat == Some(message.peer_id) {
+                        self.refresh_keyboard();
                     }
                 }
                 UiEvent::Deleted { peer_id, ids } => {

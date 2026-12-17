@@ -256,6 +256,7 @@ pub async fn allowed_reactions(tg: &Telegram, peer_id: i64) -> Result<Option<Vec
                 .into_iter()
                 .filter_map(|reaction| match reaction {
                     tl::enums::Reaction::Emoji(emoji) => Some(emoji.emoticon),
+                    tl::enums::Reaction::CustomEmoji(emoji) => Some(format!("custom:{}", emoji.document_id)),
                     _ => None,
                 })
                 .collect(),

@@ -4,6 +4,7 @@
 //! front end over this crate.
 
 pub mod actions;
+pub mod bot_commands;
 #[cfg(windows)]
 pub mod calls;
 pub mod chats;

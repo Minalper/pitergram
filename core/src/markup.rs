@@ -33,6 +33,18 @@ pub fn parse(text: &str) -> (String, Vec<tl::enums::MessageEntity>) {
     let mut entities = Vec::new();
     let mut rest = text;
 
+    // Double underscores in /command@bot are part of the address, not italics.
+    if let Some(body) = text.strip_prefix('/') {
+        let token = body.split(char::is_whitespace).next().unwrap_or_default();
+        if token.splitn(2, '@').all(|s| {
+            (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }) {
+            out.push_str(&text[..1 + token.len()]);
+            units = utf16_len(&out);
+            rest = &body[token.len()..];
+        }
+    }
+
     while !rest.is_empty() {
         // Inside code nothing is parsed until the same marker closes it.
         if let Some(&(kind, start)) = open.last() {
@@ -205,6 +217,21 @@ mod tests {
     #[test]
     fn plain_text_is_untouched() {
         assert_eq!(spans("привет, мир"), ("привет, мир".into(), vec![]));
+    }
+
+    #[test]
+    fn commands_stay_literal() {
+        for command in ["/a__b__c", "/foo@a__b__bot"] {
+            assert_eq!(spans(command), (command.into(), vec![]));
+        }
+    }
+
+    #[test]
+    fn command_arguments_keep_utf16_offsets() {
+        assert_eq!(
+            spans("/foo@a__b__bot 😀 __я😀__"),
+            ("/foo@a__b__bot 😀 я😀".into(), vec![("italic", 18, 3)])
+        );
     }
 
     #[test]

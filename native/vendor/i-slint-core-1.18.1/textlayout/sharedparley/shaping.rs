@@ -100,10 +100,11 @@ impl LayoutWithoutLineBreaksBuilder {
                 let mut iter =
                     core::iter::once(parley::style::FontFamilyName::named(family.as_str()))
                         .chain([flags, parley::style::FontFamilyName::named("Open Sans")])
-                        .chain(fallback_family_iter);
+                        .chain(fallback_family_iter)
+                        .chain([parley::style::FontFamilyName::named("Noto Emoji")]);
                 &core::array::from_fn::<
                     _,
-                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 3 },
+                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 4 },
                     _,
                 >(|_| iter.next().unwrap())
             } else {

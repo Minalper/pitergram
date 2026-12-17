@@ -16,9 +16,9 @@ use crate::{App, AppWindow, ReactionChip, ReactionRow, format, run, tg, with_app
 
 const CUSTOM: &str = "custom:";
 const PAID: &str = "paid";
-/// The usual reactions offered first in the menu. The heart is the plain
-/// one: Telegram names reactions without U+FE0F.
-const QUICK: [&str; 7] = ["👍", "❤", "🔥", "😂", "😮", "😢", "🙏"];
+mod choices;
+pub use choices::Allowed;
+
 /// Room for chips is the widest bubble minus its padding.
 const BUBBLE_PADDING: f32 = 24.0;
 /// Gap between chips.
@@ -31,15 +31,6 @@ const EMOJI_PX: f32 = 18.0;
 pub struct Emoji {
     images: HashMap<String, Image>,
     pending: HashSet<String>,
-}
-
-/// What the chat allows: unknown until asked, `None` = any emoji.
-#[derive(Default)]
-pub enum Allowed {
-    #[default]
-    Unknown,
-    Any,
-    Only(Vec<String>),
 }
 
 /// The reactions to draw: one entry per emoji, custom ones folded into a ✨
@@ -118,20 +109,6 @@ impl App {
         ModelRc::new(VecModel::from(rows))
     }
 
-    /// The quick reactions for the menu: the usual ones the chat allows first.
-    fn quick(&self) -> Vec<String> {
-        match &self.allowed {
-            Allowed::Unknown | Allowed::Any => QUICK.iter().map(|s| (*s).to_owned()).collect(),
-            Allowed::Only(list) => {
-                let mut out: Vec<String> =
-                    QUICK.iter().filter(|q| list.iter().any(|a| a == *q)).map(|s| (*s).to_owned()).collect();
-                out.extend(list.iter().filter(|a| !QUICK.contains(&a.as_str())).cloned());
-                out.truncate(QUICK.len());
-                out
-            }
-        }
-    }
-
     /// Applies new reactions to message `id` and redraws its bubble.
     pub fn set_reactions(&mut self, id: i32, reactions: Vec<Reaction>) {
         if let Some(index) = self.messages.iter().position(|m| m.id == id) {
@@ -168,19 +145,10 @@ pub fn wire(window: &AppWindow) {
             }
         });
     });
-    window.on_react(|message, key| {
-        let key = key.to_string();
-        slint::Timer::single_shot(Duration::ZERO, move || react(message, &key));
-    });
+    window.on_react(queue_reaction);
     window.on_menu_react(|emoji| {
-        let target = with_app(|app| match app.menu_target.take() {
-            Some(crate::context_menu::MenuTarget::Message(id)) => Some(id),
-            _ => None,
-        })
-        .flatten();
-        if let Some(id) = target {
-            let emoji = emoji.to_string();
-            slint::Timer::single_shot(Duration::ZERO, move || react(id, &emoji));
+        if let Some(Some(crate::context_menu::MenuTarget::Message(id))) = with_app(|app| app.menu_target.take()) {
+            queue_reaction(id, emoji);
         }
     });
     window.on_want_emoji(|id| {
@@ -189,11 +157,29 @@ pub fn wire(window: &AppWindow) {
     });
 }
 
-/// Asks which reactions the open chat allows (for the menu's quick row).
-pub fn load_allowed(peer: i64, generation: u64) {
+fn queue_reaction(id: i32, key: SharedString) {
+    if let Some(generation) = with_app(|app| app.generation) {
+        slint::Timer::single_shot(Duration::ZERO, move || react(id, &key, generation));
+    }
+}
+
+fn current(app: &App, generation: u64) -> bool {
+    app.generation == generation && !tg().is_locked() && app.ui.upgrade().is_some_and(|ui| ui.get_stage() == "ready")
+}
+
+pub fn load_allowed(app: &mut App) {
+    let Some(peer) = app.chat else { return };
+    let generation = app.generation;
+    if !current(app, generation) || !app.allowed.begin_lookup() {
+        return;
+    }
     run(async move { actions::allowed_reactions(tg(), peer).await }, move |result| {
         with_app(|app| {
-            if app.generation != generation {
+            if app.generation != generation || app.chat != Some(peer) {
+                return;
+            }
+            if !current(app, generation) {
+                app.allowed = Allowed::Unknown;
                 return;
             }
             app.allowed = match result {
@@ -201,45 +187,44 @@ pub fn load_allowed(peer: i64, generation: u64) {
                 Ok(Some(list)) => Allowed::Only(list),
                 Err(_) => Allowed::Unknown,
             };
+            if let Some(crate::context_menu::MenuTarget::Message(id)) = app.menu_target
+                && let Some(ui) = app.ui.upgrade()
+                && ui.get_menu_open()
+            {
+                fill_menu(app, &ui, id);
+            }
         });
     });
 }
 
-/// The quick-reaction row for a message's menu, with the own one marked.
-pub fn fill_menu(ui: &AppWindow, id: i32) {
-    let row = with_app(|app| {
-        let m = app.messages.iter().find(|m| m.id == id)?;
-        if m.kind == "service" {
-            return None;
-        }
-        let mine = m.reactions.iter().find(|r| r.mine).map(|r| r.emoji.clone()).unwrap_or_default();
-        Some((app.quick(), mine))
-    })
-    .flatten();
-    let (quick, mine) = row.unwrap_or_default();
-    let items: Vec<SharedString> = quick.into_iter().map(SharedString::from).collect();
+pub fn fill_menu(app: &App, ui: &AppWindow, id: i32) {
+    let Some(m) = app.messages.iter().find(|m| m.id == id && m.kind != "service") else { return };
+    let mine = m.reactions.iter().find(|r| r.mine).map(|r| r.emoji.replace('\u{fe0f}', "")).unwrap_or_default();
+    let items: Vec<SharedString> = app.allowed.choices().into_iter().map(SharedString::from).collect();
     ui.set_menu_reactions(ModelRc::new(VecModel::from(items)));
     ui.set_menu_reaction_mine(mine.into());
 }
 
 /// Sets `key` as the own reaction, or removes it if it is already the own
 /// one. Shown at once; put back if Telegram refuses.
-fn react(id: i32, key: &str) {
-    if key == PAID || key.is_empty() {
-        return;
-    }
+fn react(id: i32, key: &str, generation: u64) {
     let key = key.replace('\u{fe0f}', "");
-    let Some(Some((peer, old, next))) = with_app(|app| {
+    let Some(Some((peer, old, next, optimistic))) = with_app(|app| {
         let peer = app.chat?;
-        let old = app.messages.iter().find(|m| m.id == id)?.reactions.clone();
-        let next = if old.iter().any(|r| r.mine && r.emoji == key) { String::new() } else { key.clone() };
+        if !current(app, generation) {
+            return None;
+        }
+        let m = app.messages.iter().find(|m| m.id == id && m.peer_id == peer && m.kind != "service")?;
+        let old = m.reactions.clone();
+        let mine = old.iter().any(|r| r.mine && r.emoji.replace('\u{fe0f}', "") == key);
+        let next = app.allowed.begin_change(&mut app.pending_reactions, id, &key, mine)?;
         let mut list: Vec<Reaction> = old
             .iter()
             .map(|r| if r.mine { Reaction { count: r.count - 1, mine: false, ..r.clone() } } else { r.clone() })
             .filter(|r| r.count > 0)
             .collect();
         if !next.is_empty() {
-            match list.iter_mut().find(|r| r.emoji == next) {
+            match list.iter_mut().find(|r| r.emoji.replace('\u{fe0f}', "") == next) {
                 Some(same) => {
                     same.count += 1;
                     same.mine = true;
@@ -247,18 +232,24 @@ fn react(id: i32, key: &str) {
                 None => list.push(Reaction { emoji: next.clone(), count: 1, mine: true }),
             }
         }
-        app.set_reactions(id, list);
-        Some((peer, old, next))
+        app.set_reactions(id, list.clone());
+        Some((peer, old, next, list))
     }) else {
         return;
     };
     run(async move { actions::react(tg(), peer, id, &next).await }, move |result| {
-        if let Err(err) = result {
-            with_app(|app| {
-                if app.chat == Some(peer) {
-                    app.set_reactions(id, old);
-                }
-            });
+        if let Some(Some(err)) = with_app(|app| {
+            if app.generation != generation || app.chat != Some(peer) {
+                return None;
+            }
+            app.pending_reactions.remove(&id);
+            let err = result.err()?;
+            if !current(app, generation) || !app.messages.iter().any(|m| m.id == id && m.reactions == optimistic) {
+                return None;
+            }
+            app.set_reactions(id, old);
+            Some(err)
+        }) {
             crate::menus::toast(&error_text(&err));
         }
     });

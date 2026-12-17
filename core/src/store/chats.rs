@@ -111,6 +111,79 @@ pub struct MessageRow {
     /// cached either (see `waveform`); fresh history brings them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Vec<InlineButton>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<ReplyKeyboard>,
+}
+
+/// Empty rows remove the sender's keyboard; None leaves it unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReplyKeyboard {
+    pub single_use: bool,
+    pub rows: Vec<Vec<ReplyKey>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ReplyKey {
+    Text(String),
+    Unsupported(String),
+}
+
+impl ReplyKey {
+    /// In groups a reply reaches the originating bot even in privacy mode.
+    pub fn press(&self, peer: i64, source: i32, reply: Option<i32>) -> Option<(&str, Option<i32>)> {
+        let Self::Text(text) = self else { return None };
+        Some((text, (peer < 0).then_some(source).or(reply)))
+    }
+}
+
+/// Source message, keyboard and last use (zero while still open by default).
+pub fn active_keyboard(rows: &[MessageRow]) -> Option<(i32, &ReplyKeyboard, i32)> {
+    let (source, keyboard) = rows.iter().filter_map(|m| {
+        let k = m.keyboard.as_ref()?;
+        (!m.outgoing && !k.rows.is_empty()).then_some((m, k))
+    }).max_by_key(|(m, _)| m.id)?;
+    let mut used = 0;
+    for m in rows.iter().filter(|m| m.id > source.id) {
+        if m.outgoing {
+            if keyboard.single_use && (source.peer_id > 0 || m.reply_to_id == Some(source.id)) {
+                used = used.max(m.id);
+            }
+        } else if m.keyboard.is_some() && m.sender_id == source.sender_id {
+            return None;
+        }
+    }
+    Some((source.id, keyboard, used))
+}
+
+/// Look past the visible history without decrypting message bodies.
+pub fn load_keyboard(conn: &Connection, peer: i64) -> rusqlite::Result<Option<(i32, ReplyKeyboard, i32)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, sender_id, dec(keyboard) FROM messages
+         WHERE peer_id = ?1 AND outgoing = 0 AND keyboard IS NOT NULL ORDER BY id DESC",
+    )?;
+    let mut rows = stmt.query([peer])?;
+    let mut hidden = std::collections::HashSet::new();
+    while let Some(row) = rows.next()? {
+        let sender = row.get::<_, Option<i64>>(1)?;
+        let Ok(keyboard) = serde_json::from_str::<ReplyKeyboard>(&row.get::<_, String>(2)?) else {
+            return Ok(None);
+        };
+        if keyboard.rows.is_empty() {
+            hidden.insert(sender);
+            continue;
+        }
+        if hidden.contains(&sender) { return Ok(None); }
+        let id: i32 = row.get(0)?;
+        let used = if keyboard.single_use {
+            conn.query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM messages WHERE peer_id = ?1 AND id > ?2
+                 AND outgoing = 1 AND (?1 > 0 OR reply_to_id = ?2)",
+                params![peer, id], |r| r.get(0),
+            )?
+        } else { 0 };
+        return Ok(Some((id, keyboard, used)));
+    }
+    Ok(None)
 }
 
 /// An inline button.
@@ -280,6 +353,7 @@ pub const SCHEMA: &str = "
         web TEXT,
         duration INTEGER NOT NULL,
         comments INTEGER NOT NULL,
+        keyboard TEXT,
         PRIMARY KEY (peer_id, id)) WITHOUT ROWID;";
 
 /// Stores one page of the dialog list. `start` is the position of the first
@@ -466,7 +540,7 @@ pub fn save_messages(conn: &mut Connection, rows: &[MessageRow]) -> rusqlite::Re
     {
         let mut stmt = tx.prepare(
             "INSERT OR REPLACE INTO messages
-             VALUES (?1, ?2, ?3, enc(?4), ?5, enc(?6), ?7, ?8, ?9, ?10, ?11, enc(?12), ?13, ?14, ?15, ?16, ?17, enc(?18), enc(?19), ?20, ?21)",
+             VALUES (?1, ?2, ?3, enc(?4), ?5, enc(?6), ?7, ?8, ?9, ?10, ?11, enc(?12), ?13, ?14, ?15, ?16, ?17, enc(?18), enc(?19), ?20, ?21, enc(?22))",
         )?;
         for row in rows {
             stmt.execute(params![
@@ -491,6 +565,7 @@ pub fn save_messages(conn: &mut Connection, rows: &[MessageRow]) -> rusqlite::Re
                 row.web.as_ref().map(|web| serde_json::to_string(web).unwrap_or_default()),
                 row.duration,
                 row.comments,
+                row.keyboard.as_ref().map(|k| serde_json::to_string(k).unwrap_or_default()),
             ])?;
         }
     }
@@ -560,7 +635,7 @@ pub fn load_messages(
 ) -> rusqlite::Result<Vec<MessageRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, peer_id, sender_id, dec(sender_name), date, dec(text), kind, outgoing, edited,
-                image_w, image_h, dec(file_name), file_size, playable, grouped_id, reactions, reply_to_id, dec(entities), dec(web), duration, comments
+                image_w, image_h, dec(file_name), file_size, playable, grouped_id, reactions, reply_to_id, dec(entities), dec(web), duration, comments, dec(keyboard)
          FROM messages WHERE peer_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3",
     )?;
     stmt.query_map(
@@ -590,6 +665,7 @@ pub fn load_messages(
                     .and_then(|text| serde_json::from_str(&text).ok()),
                 duration: row.get(19)?,
                 comments: row.get(20)?,
+                keyboard: row.get::<_, Option<String>>(21)?.and_then(|s| serde_json::from_str(&s).ok()),
                 waveform: Vec::new(),
                 sender_photo: None,
                 track: String::new(),
@@ -656,6 +732,7 @@ mod tests {
             waveform: Vec::new(),
             track: String::new(),
             buttons: Vec::new(),
+            keyboard: None,
         }
     }
 
@@ -685,6 +762,83 @@ mod tests {
         // A first page replaces everything.
         save_dialogs(&mut conn, 0, &[dialog(9, "z")]).unwrap();
         assert_eq!(titles(&conn), ["z"]);
+    }
+
+    #[test]
+    fn keyboard_press_routes_literal_text_only() {
+        let key = ReplyKey::Text(" **да** ".into());
+        assert_eq!(key.press(-7, 20, None), Some((" **да** ", Some(20))));
+        assert_eq!(key.press(7, 20, None), Some((" **да** ", None)));
+        assert_eq!(key.press(-7, 20, Some(9)), Some((" **да** ", Some(20))));
+        assert_eq!(key.press(7, 20, Some(9)), Some((" **да** ", Some(9))));
+        assert_eq!(ReplyKey::Unsupported("Да".into()).press(-7, 20, None), None);
+    }
+
+    #[test]
+    fn group_keyboard_survives_history_but_not_its_bots_hide() {
+        let mut rows: Vec<_> = (1..=5).map(|id| MessageRow {
+            peer_id: -5, outgoing: false, ..message(id)
+        }).collect();
+        rows[0].keyboard = Some(ReplyKeyboard {
+            single_use: true, rows: vec![vec![ReplyKey::Text("Да".into())]],
+        });
+        rows[2].sender_id = Some(8);
+        rows[2].keyboard = Some(ReplyKeyboard::default());
+        assert_eq!(active_keyboard(&rows).map(|(id, _, used)| (id, used)), Some((1, 0)));
+        rows[3].outgoing = true;
+        rows[3].reply_to_id = Some(1);
+        assert_eq!(active_keyboard(&rows).unwrap().2, 4);
+        rows[4].keyboard = Some(ReplyKeyboard::default());
+        assert!(active_keyboard(&rows).is_none());
+    }
+
+    #[test]
+    fn keyboard_cache_keeps_hide_and_unsupported_keys() {
+        let db = store::open(":memory:").unwrap();
+        let mut conn = db.lock().unwrap();
+        let mut rows = [message(2), message(1)];
+        rows[0].keyboard = Some(ReplyKeyboard::default());
+        rows[1].keyboard = Some(ReplyKeyboard {
+            single_use: true,
+            rows: vec![vec![ReplyKey::Text("Да".into()), ReplyKey::Unsupported("Телефон".into())]],
+        });
+        save_messages(&mut conn, &rows).unwrap();
+        assert_eq!(load_messages(&conn, 7, None, 2).unwrap(), rows);
+        let (_, key) = crate::vault::create("1234").unwrap();
+        store::crypt::use_key(&conn, Some(std::sync::Arc::new(key))).unwrap();
+        store::crypt::convert(&mut conn, true).unwrap();
+        assert_eq!(load_messages(&conn, 7, None, 2).unwrap(), rows);
+        store::crypt::use_key(&conn, None).unwrap();
+        assert!(load_messages(&conn, 7, None, 2).unwrap().iter().all(|m| m.keyboard.is_none()));
+    }
+
+    #[test]
+    fn keyboard_before_first_page_tracks_use_hide_and_deletion() {
+        let db = store::open(":memory:").unwrap();
+        let mut conn = db.lock().unwrap();
+        let (_, key) = crate::vault::create("1234").unwrap();
+        store::crypt::use_key(&conn, Some(std::sync::Arc::new(key))).unwrap();
+        let mut rows: Vec<_> = (1..=56).map(|id| MessageRow { peer_id: -7, ..message(id) }).collect();
+        let keyboard = ReplyKeyboard { single_use: true, rows: vec![vec![ReplyKey::Text("Да".into())]] };
+        rows[0].keyboard = Some(keyboard.clone());
+        rows[2].keyboard = Some(keyboard.clone());
+        rows[3].reply_to_id = keyboard.rows[0][0].press(-7, 3, Some(1)).unwrap().1;
+        rows[4].sender_id = Some(8);
+        rows[4].keyboard = Some(ReplyKeyboard::default());
+        save_messages(&mut conn, &rows).unwrap();
+        assert!(active_keyboard(&load_messages(&conn, -7, None, 50).unwrap()).is_none());
+        let current = |conn: &Connection, peer| load_keyboard(conn, peer).unwrap();
+        assert_eq!(current(&conn, -7), Some((3, keyboard.clone(), 4)));
+        assert_eq!(current(&conn, -8), None);
+        rows[4].sender_id = Some(7);
+        save_messages(&mut conn, &rows[4..5]).unwrap();
+        assert_eq!(current(&conn, -7), None);
+        delete_messages(&mut conn, Some(-7), &[5, 4]).unwrap();
+        assert_eq!(current(&conn, -7), Some((3, keyboard.clone(), 0)));
+        delete_messages(&mut conn, Some(-7), &[3]).unwrap();
+        assert_eq!(current(&conn, -7), Some((1, keyboard, 0)));
+        store::crypt::use_key(&conn, None).unwrap();
+        assert_eq!(current(&conn, -7), None);
     }
 
     #[test]

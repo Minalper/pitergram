@@ -2,6 +2,7 @@
 //! disconnects both channels, so late results cannot populate a new draft.
 mod capture;
 mod draft;
+pub(crate) mod inputs;
 
 use crate::{AppWindow, menus::toast, messages::Compose, run, tg, ui, with_app};
 use capture::Event;
@@ -87,13 +88,14 @@ fn start() {
     {
         return;
     }
+    let Some(microphone) = with_app(|app| app.settings.microphone.clone()) else { return };
     let (stop, commands) = mpsc::channel();
     let (tx, events) = mpsc::channel();
     if std::thread::Builder::new()
         .name("voice-note".into())
         .stack_size(4 << 20)
         .spawn(move || {
-            let result = capture::record(commands, &tx).unwrap_or(Event::Failed);
+            let result = capture::record(commands, &tx, &microphone).unwrap_or(Event::Failed);
             let _ = tx.send(result);
         })
         .is_err()
@@ -138,6 +140,7 @@ fn tick() {
                 window.set_note_seconds(seconds as i32);
                 window.set_note_state("ready".into());
             }
+            Ok(Event::Unavailable) => return Some(tr!("Microphone unavailable or ambiguous. Choose another in settings.")),
             Ok(Event::TooShort) => return Some(tr!("Recording too short")),
             Ok(Event::EncodingFailed) => return Some(tr!("Could not encode voice message")),
             Ok(Event::Failed) | Err(mpsc::TryRecvError::Disconnected) => {

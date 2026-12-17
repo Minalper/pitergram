@@ -1,6 +1,7 @@
 //! One private voice call per signed-in account. No audio engine while ringing.
 mod abi;
 mod guard;
+mod microphone;
 mod ntg;
 use crate::{
     chats,
@@ -38,6 +39,9 @@ pub(crate) enum Command {
     Signal(i64, Vec<u8>),
 }
 impl UiSink {
+    pub fn set_microphone(&self, name: String) {
+        *self.microphone.lock().unwrap() = name;
+    }
     pub(crate) fn voice(&self, command: Command) -> bool {
         self.calls
             .lock()
@@ -61,7 +65,11 @@ impl UiSink {
         }
     }
     fn status(&self, id: i64, user: i64, status: String, incoming: bool, failure: bool) {
+        self.call_state(id, user, status, incoming, failure, false);
+    }
+    fn call_state(&self, id: i64, user: i64, status: String, incoming: bool, failure: bool, connected: bool) {
         self.send(vec![UiEvent::Voice {
+            connected,
             id,
             user,
             status,
@@ -246,7 +254,7 @@ impl Session {
                         }
                         _ => return Err(error("Voice connection lost")),
                     };
-                    ui.status(id, self.user, status, false, false);
+                    ui.call_state(id, self.user, status, false, false, state == 1);
                     continue;
                 }
                 Command::Answer(i) if i == id && self.engine.is_none() => {
@@ -340,7 +348,8 @@ impl Session {
             {
                 return Err(error("Call identity or fingerprint mismatch"));
             }
-            emojis = Some(engine.connect(call)?);
+            let microphone = ui.microphone.lock().unwrap().clone();
+            emojis = Some(engine.connect(call, &microphone)?);
             for data in early.drain(..) {
                 engine.receive(&data)?;
             }

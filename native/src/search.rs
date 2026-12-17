@@ -356,6 +356,7 @@ where
                             d.last_id > 0 && app.messages.last().is_some_and(|m| m.id >= d.last_id)
                         });
                         app.search.detached = !at_end;
+                        app.refresh_keyboard();
                         if let Some(ui) = app.ui.upgrade() {
                             ui.set_detached(!at_end);
                         }

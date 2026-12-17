@@ -1,7 +1,7 @@
 //! Field encryption for the passcode: the SQL functions `enc(x)` and
 //! `dec(x)`. The database stays an ordinary file (same page cache, no copy
 //! in memory); only sensitive values are sealed, each on its own: message
-//! texts, sender names, file names, entities and link previews, chat titles
+//! texts, sender names, file names, entities, bot keyboards, link previews, chat titles
 //! and last-message previews, and the session's authorization keys.
 //!
 //! A sealed value is a BLOB: "OXE1", the type of the original value, then
@@ -20,7 +20,7 @@ use crate::vault::{self, Key};
 const MAGIC: &[u8; 4] = b"OXE1";
 
 /// The columns sealed with a passcode: (table, column).
-pub const SEALED: [(&str, &str); 8] = [
+pub const SEALED: [(&str, &str); 9] = [
     ("dialogs", "title"),
     ("dialogs", "last_text"),
     ("messages", "sender_name"),
@@ -28,6 +28,7 @@ pub const SEALED: [(&str, &str); 8] = [
     ("messages", "file_name"),
     ("messages", "entities"),
     ("messages", "web"),
+    ("messages", "keyboard"),
     ("dc_option", "auth_key"),
 ];
 

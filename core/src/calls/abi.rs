@@ -27,6 +27,23 @@ pub struct Protocol {
     pub len: usize,
 }
 #[repr(C)]
+pub struct DeviceInfo {
+    pub name: *const c_char,
+    pub metadata: *const c_char,
+}
+#[repr(C)]
+#[derive(Default)]
+pub struct MediaDevices {
+    pub microphone: *const DeviceInfo,
+    pub microphone_len: usize,
+    pub speaker: *const DeviceInfo,
+    pub speaker_len: usize,
+    pub camera: *const DeviceInfo,
+    pub camera_len: usize,
+    pub screen: *const DeviceInfo,
+    pub screen_len: usize,
+}
+#[repr(C)]
 pub struct Audio {
     pub source: i32,
     pub rate: u32,
@@ -66,6 +83,9 @@ pub struct Connection {
 #[test]
 fn win64_release_layout() {
     use std::mem::{offset_of, size_of};
+    assert_eq!(size_of::<DeviceInfo>(), 16);
+    assert_eq!(size_of::<MediaDevices>(), 64);
+    assert_eq!(offset_of!(MediaDevices, microphone_len), 8);
     assert_eq!(size_of::<Dh>(), 40);
     assert_eq!(size_of::<Auth>(), 24);
     assert_eq!(size_of::<Protocol>(), 32);

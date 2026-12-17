@@ -40,6 +40,8 @@ exports! {
     create_p2p_call: unsafe extern "C" fn(Handle,i64)->i32,
     on_signaling_data_callback: unsafe extern "C" fn(Handle,Signal,Handle)->i32,
     on_connection_change_callback: unsafe extern "C" fn(Handle,State,Handle)->i32,
+    get_media_devices: unsafe extern "C" fn(*mut MediaDevices)->i32,
+    media_devices_free: unsafe extern "C" fn(*mut MediaDevices),
     get_protocol: unsafe extern "C" fn(*mut Protocol)->i32,
     protocol_free: unsafe extern "C" fn(*mut Protocol),
     init_exchange: unsafe extern "C" fn(Handle,i64,Dh,*const u8,usize,*mut *const u8,*mut usize)->i32,
@@ -225,7 +227,36 @@ impl Engine {
             result.ok_or_else(|| error("Invalid key exchange"))
         }
     }
-    pub fn connect(&self, call: types::PhoneCall) -> Result<String> {
+    fn microphone(&self, name: &str) -> Result<CString> {
+        if name.is_empty() {
+            return Ok(cr#"{"is_microphone":true,"index":0,"uid":"","automatic_restart":true}"#.into());
+        }
+        let mut devices = MediaDevices::default();
+        let selected = unsafe {
+            check((self.api.get_media_devices)(&mut devices))?;
+            let selected = if devices.microphone.is_null() || devices.microphone_len > 4096 {
+                None
+            } else {
+                let inputs = std::slice::from_raw_parts(devices.microphone, devices.microphone_len);
+                let pairs = inputs.iter().filter_map(|info| {
+                    if info.name.is_null() || info.metadata.is_null() {
+                        return None;
+                    }
+                    Some((
+                        CStr::from_ptr(info.name).to_str().ok()?,
+                        CStr::from_ptr(info.metadata).to_str().ok()?,
+                    ))
+                });
+                super::microphone::resolve(name, pairs)
+            };
+            (self.api.media_devices_free)(&mut devices);
+            selected
+        };
+        selected.and_then(|data| CString::new(data.to_string()).ok()).ok_or_else(|| {
+            error(&crate::tr!("Microphone unavailable or ambiguous. Choose another in settings."))
+        })
+    }
+    pub fn connect(&self, call: types::PhoneCall, microphone: &str) -> Result<String> {
         let mut strings = Vec::new();
         let mut string = |s: &str| -> Result<*const c_char> {
             let c = CString::new(s).map_err(|_| error("Invalid call parameter"))?;
@@ -288,12 +319,10 @@ impl Engine {
             }
             let fingerprint = CStr::from_ptr(emojis).to_string_lossy().into_owned();
             (self.api.string_free)(emojis);
-            // WASAPI index 0 is eConsole. Playback targets the remote microphone track.
+            // Playback targets the remote microphone track.
+            let capture = self.microphone(microphone)?;
             for (mode, input) in [
-                (
-                    0,
-                    cr#"{"is_microphone":true,"index":0,"uid":"","automatic_restart":true}"#,
-                ),
+                (0, capture.as_c_str()),
                 (
                     1,
                     cr#"{"is_microphone":false,"index":0,"uid":"","automatic_restart":true}"#,

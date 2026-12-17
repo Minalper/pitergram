@@ -37,6 +37,7 @@ pub enum UiEvent {
         user: i64,
         status: String,
         incoming: bool,
+        connected: bool,
         failure: bool,
     },
     /// A message was sent or received in `message.peer_id`.
@@ -121,6 +122,8 @@ pub trait Notifier: Send + Sync {
 pub struct UiSink {
     #[cfg(windows)]
     pub(crate) calls: Mutex<Option<mpsc::Sender<crate::calls::Command>>>,
+    #[cfg(windows)]
+    pub(crate) microphone: Mutex<String>,
     #[cfg(windows)]
     pub(crate) hangup: Mutex<Option<(i64, tokio::sync::oneshot::Sender<()>)>>,
     channel: Mutex<Option<Box<dyn EventSink>>>,

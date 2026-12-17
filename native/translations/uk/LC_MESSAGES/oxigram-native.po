@@ -34,6 +34,15 @@ msgstr "Групи"
 msgid "Channels"
 msgstr "Канали"
 
+msgid "Bot commands"
+msgstr "Команди ботів"
+
+msgid "No bot commands"
+msgstr "Немає команд ботів"
+
+msgid "Could not load commands"
+msgstr "Не вдалося завантажити команди"
+
 msgid "Bots"
 msgstr "Боти"
 
@@ -211,6 +220,18 @@ msgstr "Відеоповідомлення"
 msgid "Record voice message"
 msgstr "Записати голосове повідомлення"
 
+msgid "Microphone"
+msgstr "Мікрофон"
+
+msgid "System default"
+msgstr "Як у системі"
+
+msgid "For voice messages and calls"
+msgstr "Для голосових повідомлень і дзвінків"
+
+msgid "Microphone unavailable or ambiguous. Choose another in settings."
+msgstr "Мікрофон недоступний або є кілька з такою назвою. Виберіть інший у налаштуваннях."
+
 msgid "Starting microphone…"
 msgstr "Увімкнення мікрофона…"
 
@@ -354,6 +375,12 @@ msgstr "Закрити"
 
 msgid "Back"
 msgstr "Назад"
+
+msgid "More reactions"
+msgstr "Більше реакцій"
+
+msgid "Fewer reactions"
+msgstr "Згорнути реакції"
 
 msgid "No active stories"
 msgstr "Немає активних історій"
@@ -2334,6 +2361,12 @@ msgstr "{} — відкрити в Telegram"
 
 msgid "Copied"
 msgstr "Скопійовано"
+
+msgid "Hide bot keyboard"
+msgstr "Сховати клавіатуру бота"
+
+msgid "Show bot keyboard"
+msgstr "Показати клавіатуру бота"
 
 msgid "This button works only in the Telegram app"
 msgstr "Ця кнопка працює лише в застосунку Telegram"

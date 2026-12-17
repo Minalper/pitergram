@@ -237,6 +237,52 @@ fn layout_shot() {
     theme.set_flat(true);
     ui.invoke_scroll_to_bottom();
     save(&window, 1100, 800, &dir.join("shot-feed.png"));
+    ui.set_commands_allowed(true);
+    ui.set_commands_open(true);
+    ui.set_command_rows(ModelRc::new(VecModel::from(vec![crate::BotCommandRow {
+        command: "/help@demo_bot".into(), description: "Список команд".into(), epoch: 1,
+    }])));
+    ui.set_keyboard_id(55);
+    ui.set_keyboard_open(true);
+    ui.set_keyboard_rows(ModelRc::new(VecModel::from(vec![crate::ButtonRow {
+        items: ModelRc::new(VecModel::from(vec![crate::KeyButton {
+            text: "Картошка дня".into(), ..Default::default()
+        }])),
+    }])));
+    assert!(ui.get_keyboard_enabled() && ui.get_commands_enabled());
+    save(&window, 1100, 800, &dir.join("shot-bot-tools.png"));
+    ui.set_stage("locked".into());
+    assert!(!ui.get_keyboard_enabled() && !ui.get_commands_enabled());
+    ui.invoke_close_commands();
+    ui.set_commands_allowed(false);
+    ui.set_keyboard_id(0);
+    ui.set_keyboard_open(false);
+    ui.set_stage("ready".into());
+    ui.set_menu_reactions(ModelRc::new(VecModel::from(
+        "👍 ❤ 🔥 🤣 😱 😢 🙏 👎 🥰 👏 😁 🤔 🤯 🤬 🎉".split_whitespace().map(slint::SharedString::from).collect::<Vec<_>>()
+    )));
+    ui.set_menu_x(500.0);
+    ui.set_menu_y(360.0);
+    ui.set_menu_open(true);
+    ui.set_menu_expanded(true);
+    save(&window, 1100, 800, &dir.join("shot-expanded.png"));
+    ui.set_menu_open(false);
+    ui.set_menu_expanded(false);
+    ui.set_voice_id("11".into());
+    ui.set_voice_name("Марина".into());
+    ui.set_voice_status("Входящий звонок".into());
+    ui.set_voice_incoming(true);
+    assert!(ui.get_call_height() > 0.0);
+    save(&window, 1100, 800, &dir.join("shot-ring.png"));
+    ui.set_voice_incoming(false);
+    ui.set_voice_status("Соединение установлено".into());
+    ui.set_voice_time("01:05".into());
+    save(&window, 1100, 800, &dir.join("shot-connected.png"));
+    ui.set_stage("locked".into());
+    assert_eq!(ui.get_call_height(), 0.0);
+    ui.set_voice_time("".into());
+    ui.set_voice_id("".into());
+    ui.set_stage("ready".into());
     ui.set_chat_open(false);
     save(&window, 1100, 800, &dir.join("shot-empty.png"));
     ui.set_chat_open(true);
@@ -327,6 +373,10 @@ fn layout_shot() {
         ui.set_settings_page("general".into());
         ui.set_settings_open(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-settings.png")));
+        ui.set_settings_page("microphone".into());
+        theme.set_microphones(ModelRc::new(VecModel::from(vec!["USB Audio".into(), "Headset".into()])));
+        theme.set_microphone("Headset".into());
+        save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-mic.png")));
         ui.set_settings_page("fun".into());
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-fun.png")));
         ui.set_settings_page("about".into());

@@ -1188,6 +1188,7 @@ mod tests {
             waveform: Vec::new(),
             track: String::new(),
             buttons: Vec::new(),
+            keyboard: None,
             comments: 0,
             grouped_id: None,
             reactions: Vec::new(),
