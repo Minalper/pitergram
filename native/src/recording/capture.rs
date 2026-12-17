@@ -65,10 +65,8 @@ fn encode(samples: &[f32], cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
     ogg.finish().ok()
 }
 
-#[cfg(windows)]
 use std::sync::{Arc, Mutex, mpsc};
 
-#[cfg(windows)]
 pub enum Event {
     Started,
     Encoding,
@@ -79,7 +77,6 @@ pub enum Event {
     Failed,
 }
 
-#[cfg(windows)]
 pub fn record(
     stop: mpsc::Receiver<()>,
     events: &mpsc::Sender<Event>,

@@ -256,10 +256,12 @@ pub fn wire(window: &AppWindow) {
         });
         if let Some(ui) = ui() { apply_look(&ui); }
     });
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         theme.set_can_pick_microphone(true);
+        theme.set_call_microphone(cfg!(windows));
         let microphone = with_app(|app| app.settings.microphone.clone()).unwrap_or_default();
+        #[cfg(windows)]
         crate::tg().ui.set_microphone(microphone.clone());
         theme.set_microphone(microphone.into());
         theme.on_list_microphones(|| {
@@ -275,6 +277,7 @@ pub fn wire(window: &AppWindow) {
             with_app(|app| {
                 app.settings.microphone = name.to_string();
                 app.settings.save();
+                #[cfg(windows)]
                 crate::tg().ui.set_microphone(app.settings.microphone.clone());
             });
             if let Some(window) = ui() {
@@ -283,6 +286,9 @@ pub fn wire(window: &AppWindow) {
                 theme.set_microphone_missing(false);
             }
         });
+    }
+    #[cfg(windows)]
+    {
         theme.set_can_pick_font(true);
         theme.on_pick_font(|reset| {
             let family = if reset { Settings::default().font_family }

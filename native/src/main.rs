@@ -39,7 +39,7 @@ mod proxy;
 mod reactions;
 mod search;
 mod select;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod recording;
 mod sending;
 mod settings;
@@ -463,7 +463,7 @@ fn main() {
     messages::wire(&ui);
     search::wire(&ui);
     sending::wire(&ui);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     recording::wire(&ui);
     context_menu::wire(&ui);
     pictures::wire(&ui);
@@ -635,7 +635,7 @@ fn clear_account_modals(ui: &AppWindow) {
 /// Forgets what the window shows of the account (on lock): chats, messages,
 /// pictures, drafts, open panels.
 fn forget_view() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     recording::cancel();
     stories::close();
     pictures::close_viewer();
@@ -854,7 +854,7 @@ fn wire_main(ui: &AppWindow) {
     ui.on_load_older(load_older);
     // Esc with nothing else open: hide the chat, as Telegram Desktop does.
     ui.on_close_chat(|| {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         recording::cancel();
         pictures::close_viewer();
         with_app(|app| {
@@ -1161,7 +1161,7 @@ fn open_discussion(message_id: i32) {
 }
 
 fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id: i32) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     recording::cancel();
     pictures::close_viewer();
     let Some(generation) = with_app(|app| {
@@ -1278,7 +1278,7 @@ fn navigate_chat(forward: bool) {
 }
 
 fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     recording::cancel();
     pictures::close_viewer();
     let Some((generation, unread_after)) = with_app(|app| {

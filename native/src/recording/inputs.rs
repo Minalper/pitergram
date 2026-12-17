@@ -15,7 +15,6 @@ fn unique<T>(devices: impl IntoIterator<Item = (String, T)>) -> Vec<(String, T)>
         .collect()
 }
 
-#[cfg(windows)]
 pub fn available() -> Vec<(String, cpal::Device)> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let Ok(inputs) = cpal::default_host().input_devices() else {

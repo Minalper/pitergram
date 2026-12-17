@@ -1,4 +1,4 @@
-//! Windows voice notes: the worker owns the stream; dropping the UI session
+//! Voice notes: the worker owns the stream; dropping the UI session
 //! disconnects both channels, so late results cannot populate a new draft.
 mod capture;
 mod draft;

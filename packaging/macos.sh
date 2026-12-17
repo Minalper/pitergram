@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)
+[[ "$GITHUB_REF_NAME" == "macos-$version-beta."* ]]
+[[ $(awk -F '"' '/^version = / {print $2;exit}' native/Cargo.toml) == "$version" ]]
+work=$(mktemp -d)
+app="$work/image/Pitergram.app"
+bin="$app/Contents/MacOS/Pitergram"
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources" "$work/profile" target/mac-dist
+cp packaging/Info.plist "$app/Contents/"
+plutil -lint "$app/Contents/Info.plist"
+cp native/icons/icon.icns LICENSE native/GPL-3.txt native/fonts/{OFL.txt,Reactions-OFL.txt,OxigramFlags-LICENSE.md} packaging/opus-pure-LICENSE "$resources/"
+lipo -create target/{aarch64,x86_64}-apple-darwin/release/oxigram-native -output "$bin"
+chmod +x "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --strict --all-architectures --verbose=2 "$app"
+ln -s /Applications "$work/image/Applications"
+dmg="target/mac-dist/pitergram-macos-universal-$version.dmg"
+hdiutil create -volname Pitergram -srcfolder "$work/image" -format UDZO -ov "$dmg"
+hdiutil verify "$dmg"
+hdiutil attach -readonly -nobrowse -mountpoint "$work/mounted" "$dmg"
+trap 'hdiutil detach "$work/mounted"' EXIT
+installed="$work/mounted/Pitergram.app"
+codesign --verify --strict --all-architectures "$installed"
+cmp "$bin" "$installed/Contents/MacOS/Pitergram"
+OXIGRAM_HOME="$work/profile" "$installed/Contents/MacOS/Pitergram" &
+pid=$!
+sleep 6
+kill -0 "$pid"
+ps -p "$pid" -o pid,rss,comm
+kill "$pid"
+wait "$pid" || true
+cd target/mac-dist
+shasum -a 256 "${dmg##*/}" > SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt

@@ -92,7 +92,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 /// The installer for this system among the release's files:
 /// oxigram-{windows-x64,windows-x86,windows-arm64}-…-setup.exe,
-/// oxigram-macos-{apple-silicon,intel}-….dmg, oxigram-linux-x64-….AppImage
+/// pitergram-macos-universal-….dmg, oxigram-linux-x64-….AppImage
 /// (or .deb when not running as an AppImage).
 fn pick_asset<'a>(names: impl Iterator<Item = &'a str>, prefix: &str, suffix: &str) -> Option<&'a str> {
     names.into_iter().find(|n| n.starts_with(prefix) && n.ends_with(suffix))
@@ -112,7 +112,7 @@ pub fn platform() -> Option<(&'static str, &'static str)> {
         };
         Some((prefix, "-setup.exe"))
     } else if cfg!(target_os = "macos") {
-        Some((if cfg!(target_arch = "aarch64") { "oxigram-macos-apple-silicon-" } else { "oxigram-macos-intel-" }, ".dmg"))
+        Some(("pitergram-macos-universal-", ".dmg"))
     } else if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
         let appimage = std::env::var_os("APPIMAGE").is_some();
         Some(("oxigram-linux-x64-", if appimage { ".AppImage" } else { ".deb" }))
@@ -427,6 +427,9 @@ mod tests {
     #[test]
     fn pitergram_channel() {
         assert_eq!(LATEST, "https://api.github.com/repos/Minalper/pitergram/releases/latest");
+        if cfg!(target_os = "macos") {
+            assert_eq!(platform(), Some(("pitergram-macos-universal-", ".dmg")));
+        }
         if cfg!(all(windows, target_arch = "x86_64")) {
             assert_eq!(platform(), Some(("pitergram-windows-x64-", "-setup.exe")));
         }

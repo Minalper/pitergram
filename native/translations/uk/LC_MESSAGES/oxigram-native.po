@@ -226,6 +226,9 @@ msgstr "Мікрофон"
 msgid "System default"
 msgstr "Як у системі"
 
+msgid "For voice messages"
+msgstr "Для голосових повідомлень"
+
 msgid "For voice messages and calls"
 msgstr "Для голосових повідомлень і дзвінків"
 

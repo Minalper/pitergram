@@ -339,6 +339,7 @@ export global Theme {
     callback pick-accent(int);
     callback pick-font(bool);
     in-out property <bool> can-pick-microphone;
+    in-out property <bool> call-microphone;
     in-out property <string> microphone;
     in-out property <[string]> microphones;
     in-out property <bool> microphone-missing;
@@ -3355,7 +3356,7 @@ component SettingsPanel inherits Rectangle {
 
             if root.page == "microphone": SettingsCard {
                 Text {
-                    text: @tr("For voice messages and calls");
+                    text: Theme.call-microphone ? @tr("For voice messages and calls") : @tr("For voice messages");
                     color: Theme.dim; wrap: word-wrap;
                 }
                 if Theme.microphone-missing || Theme.microphones.length == 0: Text {
