@@ -107,7 +107,11 @@ fn lines(w: &AppWindow, index: i32) {
     w.set_space_selected(if rows.is_some() { index } else { -1 });
     w.set_space_lines(ModelRc::new(VecModel::from(rows.unwrap_or_default())));
 }
-fn render(w: &AppWindow, view: Space, selected: i32) {
+fn render(w: &AppWindow, mut view: Space, selected: i32) {
+    // Secondary entry has no primary policy; the core authorizes its snapshot.
+    if !w.get_space_secondary() {
+        view.chats.retain(|c| !crate::chat_password::protected(c.peer));
+    }
     let dates = view.chats.iter().map(|chat| {
         chat.lines.first().map(|m| SharedString::from(format::list_date(m.date.into()))).unwrap_or_default()
     }).collect::<Vec<_>>();
@@ -183,7 +187,7 @@ fn search(query: SharedString) {
                 .into_iter()
                 .chain(a.dialogs.iter().filter(|d| Some(d.id) != a.chat))
             {
-                if !policy::selectable(d.id) || view.chats.iter().any(|c| c.peer == d.id) {
+                if crate::chat_password::protected(d.id) || !policy::selectable(d.id) || view.chats.iter().any(|c| c.peer == d.id) {
                     continue;
                 }
                 let title = format::dialog_title(d);
@@ -207,7 +211,7 @@ fn search(query: SharedString) {
 }
 type Result<T> = std::result::Result<T, UiError>;
 async fn copy(chat: &mut Chat, owner: i64) -> Result<bool> {
-    if !policy::updates(chat.peer, chat.paused, None) || !policy::selectable(chat.peer) {
+    if crate::chat_password::protected(chat.peer) || !policy::updates(chat.peer, chat.paused, None) || !policy::selectable(chat.peer) {
         return Ok(false);
     }
     let rows = chats::space_history(tg(), owner, chat.peer).await?;
@@ -271,6 +275,7 @@ pub fn start(owner: i64) {
     });
 }
 pub fn changed(peer: Option<i64>) {
+    if peer.is_some_and(crate::chat_password::protected) { return; }
     let Some(e) = STATE.with_borrow_mut(|s| {
         if s.syncing {
             s.dirty = true;
@@ -433,7 +438,7 @@ fn action(a: SharedString, index: i32) {
             else {
                 return;
             };
-            if v.chats.iter().any(|c| c.peer == peer) || !policy::selectable(peer) {
+            if crate::chat_password::protected(peer) || v.chats.iter().any(|c| c.peer == peer) || !policy::selectable(peer) {
                 return;
             }
             if v.chats.len() >= 24 {

@@ -60,6 +60,9 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
     ui.set_proxy_secret("secret".into());
     ui.set_schedule_open(true);
     ui.set_schedule_draft("Private".into());
+    ui.set_chat_password_mode("unlock".into());
+    ui.set_chat_password_error("Private".into());
+    ui.set_chat_password_busy(true);
     ui.set_poll_id(45);
     ui.set_poll_question("Private".into());
     ui.set_downloads_open(true);
@@ -75,6 +78,8 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
         text: "Private".into(), ..Default::default()
     }])));
     crate::clear_account_modals(&ui);
+    assert!(ui.get_chat_password_mode().is_empty() && ui.get_chat_password_error().is_empty());
+    assert!(!ui.get_chat_password_busy());
     assert_eq!(ui.get_poll_id(), 0);
     assert!(ui.get_poll_question().is_empty() && !ui.get_downloads_open());
     assert!(!ui.get_space_open());

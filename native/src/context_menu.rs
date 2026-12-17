@@ -61,6 +61,22 @@ impl crate::App {
         self.pending_reactions.clear();
         self.menu_target = None;
         if let Some(ui) = self.ui.upgrade() {
+            ui.set_chat_protected(self.chat.is_some_and(crate::chat_password::protected));
+            ui.set_info_media_items(Default::default());
+            ui.set_info_title(Default::default());
+            ui.set_info_subtitle(Default::default());
+            ui.set_info_photo(Default::default());
+            ui.set_info_has_photo(false);
+            ui.set_pinned_title(Default::default());
+            ui.set_pinned_text(Default::default());
+            ui.set_info_media_tabs(Default::default());
+            ui.set_info_lines(Default::default());
+            ui.set_bar_title(Default::default());
+            ui.set_bar_text(Default::default());
+            ui.set_forward_open(false);
+            ui.set_forward_items(Default::default());
+            self.forward_ids.clear();
+            self.forward_shown.clear();
             crate::polls::clear(&ui);
             crate::invite_bot::clear(&ui);
             if ui.get_schedule_open() {
@@ -110,6 +126,10 @@ pub fn wire(ui: &AppWindow) {
         .flatten();
         let Some((d, local, pin)) = found else { return };
         let mut items = vec![entry("open", &tr!("Open"), OPEN)];
+        if crate::chat_password::protected(d.id) && with_app(|a| a.chat) != Some(Some(d.id)) {
+            show(items, MenuTarget::Dialog(d.id, None), x, y);
+            return;
+        }
         if let Some(target) = pin {
             items.push(match target {
                 PinTarget::Folder { pinned: true, .. } => entry("folder-pin", &tr!("Unpin from folder"), UNPIN),

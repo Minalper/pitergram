@@ -88,7 +88,7 @@ impl Telegram {
         }
         Ok(sealed)
     }
-    fn space_main(&self, inner: &Inner, owner: i64) -> Result<(), UiError> {
+    pub(super) fn space_main(&self, inner: &Inner, owner: i64) -> Result<(), UiError> {
         if self.is_locked() {
             return Err(UiError::new("LOCKED", "Enter the main passcode first"));
         }
@@ -365,6 +365,13 @@ impl Telegram {
             })
         }
     }
+    pub(super) fn space_check_peer(&self, owner: i64, peer: i64) -> Result<(), UiError> {
+        let snap = self.space_load(owner, self.space_session().epoch)?;
+        if snap.space.chats.iter().any(|c| c.peer == peer) {
+            return Err(UiError::new("SPACE_RESET_REQUIRED", "Remove this chat from the local space first"));
+        }
+        Ok(())
+    }
     pub async fn space_code(&self, owner: i64, code: &str) -> Result<(), UiError> {
         let inner = self.inner.lock().await;
         self.space_main(&inner, owner)?;
@@ -492,6 +499,10 @@ impl Telegram {
         let mut snap = self.space_load(space.owner, self.space_session().epoch)?;
         if snap.space.revision != space.revision {
             return Err(stale());
+        }
+        let protected = self.protected_peers(space.owner)?;
+        if space.chats.iter().any(|c| protected.contains(&c.peer)) {
+            return Err(UiError::new("CHAT_LOCKED", "Cannot copy a password-protected chat"));
         }
         snap.space = space;
         snap.save(self)

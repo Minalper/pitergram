@@ -361,6 +361,7 @@ impl App {
             .iter()
             .filter(|d| !d.archived)
             .chain(self.dialogs.iter().filter(|d| d.archived))
+            .filter(|d| !crate::chat_password::protected(d.id))
             .filter(|d| needle.is_empty() || format::dialog_title(d).to_lowercase().contains(needle))
             .collect();
         let shown: Vec<i64> = rows.iter().map(|d| d.id).collect();

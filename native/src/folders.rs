@@ -118,10 +118,10 @@ pub fn sort_rows(rows: &mut [&DialogRow], folder: &Folder) {
     rows.sort_by_cached_key(|d| crate::pin_order(pins, d.id, false, d.last_date));
 }
 
-fn badge(dialogs: &[DialogRow], folder: Option<&Folder>) -> i32 {
+fn badge(dialogs: &[DialogRow], folder: Option<&Folder>, visible: impl Fn(i64) -> bool) -> i32 {
     dialogs.iter().filter(|d| {
         ((!d.muted && d.unread > 0) || (d.mentioned && (!d.muted || !d.archived)))
-            && folder.map_or(!d.archived, |f| in_folder(d, f))
+            && folder.map_or(!d.archived, |f| in_folder(d, f)) && visible(d.id)
     }).count() as i32
 }
 
@@ -138,11 +138,11 @@ pub fn refresh_tabs(ui: &AppWindow, dialogs: &[DialogRow]) {
             return Vec::new();
         }
         let current = state.list.iter().any(|f| f.id == state.active);
-        let mut tabs = vec![FolderTab { title: tr!("All Chats").into(), unread: badge(dialogs, None), on: !current }];
+        let mut tabs = vec![FolderTab { title: tr!("All Chats").into(), unread: badge(dialogs, None, |id| !crate::chat_password::protected(id)), on: !current }];
         for folder in &state.list {
             tabs.push(FolderTab {
                 title: folder.title.as_str().into(),
-                unread: badge(dialogs, Some(folder)),
+                unread: badge(dialogs, Some(folder), |id| !crate::chat_password::protected(id)),
                 on: current && folder.id == state.active,
             });
         }
@@ -451,17 +451,18 @@ mod tests {
         chats[1].muted = true;
         chats[2].unread = 1;
         assert!(!in_folder(&chats[1], &f));
-        assert_eq!(badge(&chats, None), 2);
-        assert_eq!(badge(&chats, Some(&f)), 1);
+        assert_eq!(badge(&chats, None, |_| true), 2);
+        assert_eq!(badge(&chats, None, |id| id != 1), 1);
+        assert_eq!(badge(&chats, Some(&f), |_| true), 1);
         chats[1].mentioned = true;
         assert!(in_folder(&chats[1], &f));
-        assert_eq!(badge(&chats, Some(&f)), 2);
+        assert_eq!(badge(&chats, Some(&f), |_| true), 2);
         chats[1].archived = true;
         assert!(!in_folder(&chats[1], &f));
         f.exclude_archived = false;
         assert!(!in_folder(&chats[1], &f));
         chats[0].archived = true;
-        assert_eq!(badge(&chats, None), 1);
+        assert_eq!(badge(&chats, None, |_| true), 1);
     }
 
     #[test]

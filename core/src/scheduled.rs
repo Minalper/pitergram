@@ -96,9 +96,9 @@ pub async fn perform(
     action: Action,
     current: impl Fn() -> bool,
 ) -> Result<Vec<Item>, UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let check = async || {
-        let active = tg.handles().await?;
+        let active = tg.chat_handles(peer_id).await?;
         if tg.is_locked() || !current() || !std::sync::Arc::ptr_eq(&handles.session, &active.session) {
             return Err(UiError::new("STALE", "Chat changed"));
         }

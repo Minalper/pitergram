@@ -35,16 +35,17 @@ pub fn wire(window: &AppWindow) {
 
 /// Fetches the pinned messages of the open chat `peer`.
 pub fn load(peer: i64) {
-    with_app(|app| {
+    let generation = with_app(|app| {
         app.pinned = Pinned::default();
         show(app.ui.upgrade(), &app.pinned);
+        app.generation
     });
     run(
         async move { chats::shared_media(tg(), peer, "pinned", None, LIMIT).await },
         move |result| {
             let Ok(rows) = result else { return };
             with_app(|app| {
-                if app.chat != Some(peer) {
+                if app.chat != Some(peer) || generation != Some(app.generation) {
                     return;
                 }
                 app.pinned = Pinned {

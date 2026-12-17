@@ -135,7 +135,9 @@ pub fn enqueue(
     name: String,
     replace: Option<SystemTime>,
 ) {
-    if !allowed() || original.key() != (m.peer_id, m.id) {
+    if !allowed() || original.key() != (m.peer_id, m.id)
+        || (crate::chat_password::protected(m.peer_id) && with_app(|a| a.chat) != Some(Some(m.peer_id)))
+    {
         return;
     }
     let peer = m.peer_id;
@@ -342,7 +344,10 @@ fn render() {
     QUEUE.with_borrow(|q| {
         w.set_download_sort(q.order);
         w.set_download_limit(q.limit as i32);
-        let mut rows: Vec<_> = q.jobs.iter().map(|j| &j.row).collect();
+        let current = with_app(|a| a.chat).flatten();
+        let mut rows: Vec<_> = q.jobs.iter()
+            .filter(|j| current == Some(j.key().0) || !crate::chat_password::protected(j.key().0))
+            .map(|j| &j.row).collect();
         sort(&mut rows, q.order);
         let model: Vec<_> = rows
             .into_iter()

@@ -2784,3 +2784,30 @@ msgstr "Помилка плагіна WASM"
 
 msgid "You cannot add members to this group."
 msgstr "У вас немає права додавати учасників до цієї групи."
+
+msgid "Set chat password"
+msgstr "Установити пароль чату"
+
+msgid "Remove chat password"
+msgstr "Видалити пароль чату"
+
+msgid "Unlock chat"
+msgstr "Розблокувати чат"
+
+msgid "Only on this device. This password does not add end-to-end encryption."
+msgstr "Захист діє лише на цьому пристрої. Пароль не додає наскрізного шифрування."
+
+msgid "Password protected"
+msgstr "Чат захищено паролем"
+
+msgid "Remove this chat from Hidden potato first."
+msgstr "Спершу видаліть копію чату з «Прихованої картоплі»."
+
+msgid "Remove chat passwords first."
+msgstr "Спершу видаліть паролі чатів."
+
+msgid "Choose a password different from your main passcode."
+msgstr "Виберіть пароль, відмінний від основного коду-пароля."
+
+msgid "Change your main passcode first."
+msgstr "Спершу змініть основний код-пароль."

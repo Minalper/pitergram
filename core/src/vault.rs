@@ -2,8 +2,8 @@
 //! on disk while a passcode is set.
 //!
 //! * The key is Argon2id(passcode, salt). `lock.json` keeps only the salt,
-//!   the Argon2 parameters and a check block (a known text sealed with the
-//!   key): no hash of the passcode, so the file alone offers nothing quicker
+//!   the Argon2 parameters and a sealed check block (v2 includes chat
+//!   password verifiers): no hash of the passcode, so the file offers nothing quicker
 //!   to test guesses against than Argon2 itself.
 //! * Data is sealed with ChaCha20-Poly1305 (ring): a random 12-byte nonce,
 //!   then the ciphertext and its tag. A wrong key fails to open it.
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 pub const FILE_NAME: &str = "lock.json";
 /// What the check block holds.
 const CHECK: &[u8] = b"oxigram passcode check v1";
+const CHAT_CHECK: &[u8] = b"pitergram chat passwords v1:";
 /// Argon2id: about 0.1 s on a fast desktop and 0.3-0.5 s on a weak laptop;
 /// 19 MiB while deriving (OWASP's figure), freed right after.
 const MEMORY_KIB: u32 = 19 * 1024;
@@ -71,8 +72,12 @@ pub struct VaultFile {
 
 impl VaultFile {
     pub(crate) fn current_parameters(&self) -> bool {
-        self.version == 1 && self.memory_kib == MEMORY_KIB && self.passes == PASSES
-            && self.lanes == LANES && self.salt.len() == 32
+        self.version == 1 && self.valid_chat_parameters()
+    }
+
+    pub(crate) fn valid_chat_parameters(&self) -> bool {
+        self.memory_kib == MEMORY_KIB && self.passes == PASSES && self.lanes == LANES
+            && self.salt.len() == 32 && self.salt.bytes().all(|b| b.is_ascii_hexdigit())
     }
 }
 
@@ -103,6 +108,10 @@ fn derive(passcode: &str, salt: &[u8], memory_kib: u32, passes: u32, lanes: u32)
         .hash_password_into(passcode.as_bytes(), salt, &mut out)
         .map_err(|_| VaultError::Damaged)?;
     Ok(Key(out))
+}
+
+pub(crate) fn chat_key(password: &str, salt: &[u8; 16]) -> Result<Key, VaultError> {
+    derive(password, salt, MEMORY_KIB, PASSES, LANES)
 }
 
 pub(crate) fn random<const N: usize>() -> [u8; N] {
@@ -165,12 +174,35 @@ pub fn create(passcode: &str) -> Result<(VaultFile, Key), VaultError> {
 
 /// The key for `passcode`, if it is the right one.
 pub fn unlock(file: &VaultFile, passcode: &str) -> Result<Key, VaultError> {
+    if file.version == 2 && !file.valid_chat_parameters() {
+        return Err(VaultError::Damaged);
+    }
     let salt = unhex(&file.salt).ok_or(VaultError::Damaged)?;
-    let check = unhex(&file.check).ok_or(VaultError::Damaged)?;
     let key = derive(passcode, &salt, file.memory_kib, file.passes, file.lanes)?;
-    match open(&key, &check) {
-        Some(text) if text == CHECK => Ok(key),
-        _ => Err(VaultError::WrongPasscode),
+    file.check_payload(&key)?;
+    Ok(key)
+}
+
+impl VaultFile {
+    // Keep the registry inside the authenticated check block: a missing or
+    // damaged registry must never be confused with an unprotected account.
+    pub(crate) fn check_payload(&self, key: &Key) -> Result<Option<Vec<u8>>, VaultError> {
+        let check = unhex(&self.check).ok_or(VaultError::Damaged)?;
+        let text = open(key, &check).ok_or(VaultError::WrongPasscode)?;
+        match self.version {
+            1 if text == CHECK => Ok(None),
+            2 if text.starts_with(CHAT_CHECK) => Ok(Some(text[CHAT_CHECK.len()..].to_vec())),
+            _ => Err(VaultError::Damaged),
+        }
+    }
+
+    pub(crate) fn set_chat_payload(&mut self, key: &Key, payload: Option<&[u8]>) {
+        let (version, text) = match payload {
+            Some(bytes) => (2, [CHAT_CHECK, bytes].concat()),
+            None => (1, CHECK.to_vec()),
+        };
+        self.version = version;
+        self.check = hex(&seal(key, &text));
     }
 }
 

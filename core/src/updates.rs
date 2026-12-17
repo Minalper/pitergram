@@ -114,8 +114,8 @@ pub trait EventSink: Send + Sync {
 pub trait Notifier: Send + Sync {
     /// The main window is focused and not minimized.
     fn looking(&self) -> bool;
-    /// `avatar`: the chat's peer ID and profile photo ID, when it has one.
-    fn show(&self, title: String, body: String, avatar: Option<(i64, String)>);
+    /// Privacy checks need the peer even without a profile photo.
+    fn show(&self, peer: Option<i64>, title: String, body: String, avatar: Option<String>);
 }
 
 /// The window's end of the event stream. It is replaced whenever the window
@@ -193,7 +193,7 @@ impl UiSink {
         };
         // The chat's picture (a group's own, as in Telegram Desktop).
         let photo = peer.photo_id.clone().or(listed_photo);
-        notifier.show(title, body, photo.map(|photo| (message.peer_id, photo)));
+        notifier.show(Some(message.peer_id), title, body, photo);
     }
 
     pub fn notify_call(&self, db: &Db, caller_id: i64, body: String) {
@@ -204,7 +204,7 @@ impl UiSink {
             _ => String::new(),
         };
         let title = if name.is_empty() { tr!("Incoming call") } else { name };
-        notifier.show(title, body, None);
+        notifier.show(peer_id, title, body, None);
     }
 
     pub fn attach(&self, sink: Box<dyn EventSink>) {

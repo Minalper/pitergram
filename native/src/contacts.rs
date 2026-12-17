@@ -64,7 +64,7 @@ fn refresh() {
             .all
             .iter()
             .enumerate()
-            .filter(|(_, e)| needle.is_empty() || e.title.to_lowercase().contains(&needle))
+            .filter(|(_, e)| needle.is_empty() || (!crate::chat_password::protected(e.id) && e.title.to_lowercase().contains(&needle)))
             .map(|(index, _)| index)
             .collect();
         let items: Vec<ContactItem> =
@@ -97,7 +97,9 @@ fn open() {
     });
     ui.set_contacts_open(true);
     refresh();
-    run(async { actions::contacts(tg()).await }, |found| {
+    let epoch = with_app(|a| a.dialogs_epoch);
+    run(async { actions::contacts(tg()).await }, move |found| {
+        if with_app(|a| a.dialogs_epoch) != epoch { return; }
         STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.loaded = true;

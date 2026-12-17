@@ -28,7 +28,14 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - run: cargo test --locked --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native
+      - name: Test Windows release
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! cargo test --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native -- --test-threads=1 2>&1 | tee tests.log; then
+            grep -E '(^error|FAILED|panicked at|^  (left|right):|^assertion)' tests.log | cut -c1-300 | while read -r msg; do echo "::error::${msg//%/%25}"; done
+            exit 1
+          fi
       - run: cargo build --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-native
       - name: Package installer and portable ZIP
         run: |

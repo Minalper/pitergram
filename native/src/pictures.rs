@@ -424,8 +424,10 @@ pub fn copy_image(file: PathBuf) {
 /// "Копировать картинку" in a message's menu: the original is fetched first.
 pub fn copy_message_image(id: i32) {
     let Some(peer) = with_app(|app| app.chat).flatten() else { return };
+    let generation = with_app(|a| a.generation);
     crate::menus::toast(tr!("Copying…"));
-    run(async move { chats::message_file(tg(), peer, id, |_| {}).await }, |path| match path {
+    run(async move { chats::message_file(tg(), peer, id, |_| {}).await }, move |path| match path {
+        _ if with_app(|a| a.generation) != generation => (),
         Ok(path) => copy_image(PathBuf::from(path)),
         Err(_) => crate::menus::toast(tr!("Could not copy the image")),
     });

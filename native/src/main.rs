@@ -16,6 +16,7 @@ mod bot_commands;
 mod buttons;
 #[cfg(windows)]
 mod call_panel;
+mod chat_password;
 mod contacts;
 mod context_menu;
 mod downloads;
@@ -247,12 +248,15 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 /// Live events from the update task, delivered on the UI thread.
-struct WindowSink;
+struct WindowSink(u64);
 
 impl EventSink for WindowSink {
     fn send(&self, events: Vec<UiEvent>) -> bool {
+        let epoch = self.0;
         slint::invoke_from_event_loop(move || {
-            with_app(|app| app.apply_events(events));
+            with_app(|app| {
+                if app.dialogs_epoch == epoch { app.apply_events(events); }
+            });
         })
         .is_ok()
     }
@@ -480,7 +484,7 @@ fn main() {
             return;
         }
         window.set_accounts_open(false);
-        stories::close();
+        forget_view();
         slint::quit_event_loop().expect("account restart");
     });
     wire_login(&ui);
@@ -489,6 +493,7 @@ fn main() {
     settings::wire(&ui);
     update::wire(&ui);
     passcode::wire(&ui);
+    chat_password::wire(&ui);
     space::wire(&ui);
     invite_bot::wire(&ui);
     polls::wire(&ui);
@@ -676,6 +681,7 @@ pub(crate) fn relabel() {
 }
 
 fn clear_account_modals(ui: &AppWindow) {
+    chat_password::clear(ui);
     files::clear(ui);
     space::clear(ui);
     invite_bot::clear(ui);
@@ -683,6 +689,9 @@ fn clear_account_modals(ui: &AppWindow) {
     scheduled::clear(ui);
     proxy::clear(ui);
     ui.set_accounts_open(false);
+    ui.set_contacts_open(false);
+    ui.invoke_send_cancel();
+    ui.set_toast(Default::default());
     folders::clear(ui);
     ui.set_confirm_open(false);
     ui.set_confirm_title(Default::default());
@@ -696,14 +705,21 @@ fn clear_account_modals(ui: &AppWindow) {
 /// Forgets what the window shows of the account (on lock): chats, messages,
 /// pictures, drafts, open panels.
 fn forget_view() {
+    chat_password::install(None);
+    tg().lock_chats();
+    tg().ui.set_active_chat(None);
+    audio::stop();
     #[cfg(any(windows, target_os = "macos"))]
     recording::cancel();
     stories::close();
+    contacts::clear();
     pictures::close_viewer();
     drafts::forget_all();
     with_app(|app| {
         app.pending = None;
         app.chat = None;
+        app.thread = None;
+        app.typing = Default::default();
         app.change_chat_generation();
         app.dialogs.clear();
         app.local_pins.clear();
@@ -728,6 +744,9 @@ fn forget_view() {
         app.prefetched = false;
         if let Some(ui) = app.ui.upgrade() {
             app.search.reset(&ui);
+            app.search.clear_global(&ui);
+            app.filter.clear();
+            ui.invoke_clear_dialog_filter();
             ui.set_pinned_text(SharedString::new());
             #[cfg(windows)]
             {
@@ -748,6 +767,11 @@ fn forget_view() {
     });
     if let Some(ui) = ui() {
         clear_account_modals(&ui);
+        ui.set_chat_title(Default::default());
+        ui.set_chat_subtitle(Default::default());
+        ui.set_chat_photo(Default::default());
+        ui.set_chat_has_photo(false);
+        ui.set_stage("loading".into());
     }
     picker::reset();
 }
@@ -827,6 +851,41 @@ fn show_state(result: Result<UiState, UiError>) {
             return;
         }
     };
+    if ui.get_stage() == "ready" && !matches!(state, UiState::Ready { .. }) {
+        forget_view();
+    }
+    if let UiState::Ready { ref me } = state {
+        if ui.get_stage() != "ready" || with_app(|a| a.me_id) != Some(me.id) {
+            if ui.get_stage() == "ready" {
+                forget_view();
+            }
+            let owner = me.id;
+            let epoch = with_app(|a| a.dialogs_epoch);
+            ui.set_busy(true);
+            ui.set_stage("loading".into());
+            run(async move { tg().chat_passwords(owner).await }, move |result| {
+                if with_app(|a| a.dialogs_epoch) != epoch || tg().is_locked()
+                    || crate::ui().is_none_or(|w| w.get_stage() != "loading")
+                {
+                    return;
+                }
+                match result {
+                    Ok(ids) => {
+                        chat_password::install(Some(ids));
+                        show_loaded(state);
+                    }
+                    Err(err) => show_state(Err(err)),
+                }
+            });
+            return;
+        }
+    }
+    show_loaded(state);
+}
+
+fn show_loaded(state: UiState) {
+    let Some(ui) = ui() else { return };
+    ui.set_busy(false);
     let stage = match state {
         UiState::Locked => {
             proxy::clear(&ui);
@@ -851,7 +910,7 @@ fn show_state(result: Result<UiState, UiError>) {
             menus::show_me(&me);
             update::at_start();
             if ui.get_stage() != "ready" {
-                tg().ui.attach(Box::new(WindowSink));
+                tg().ui.attach(Box::new(WindowSink(with_app(|a| a.dialogs_epoch).unwrap())));
                 load_dialogs();
                 folders::start(me.id);
                 space::start(me.id);
@@ -929,11 +988,22 @@ fn wire_main(ui: &AppWindow) {
     ui.on_load_older(load_older);
     // Esc with nothing else open: hide the chat, as Telegram Desktop does.
     ui.on_close_chat(|| {
+        tg().lock_chats();
+        if with_app(|a| a.chat.is_some_and(chat_password::protected)) == Some(true) {
+            audio::stop();
+            if let Some(w) = crate::ui() {
+                w.invoke_send_cancel();
+                w.set_downloads_open(false);
+                w.set_download_rows(Default::default());
+            }
+        }
         #[cfg(any(windows, target_os = "macos"))]
         recording::cancel();
         pictures::close_viewer();
         with_app(|app| {
             app.chat = None;
+            app.thread = None;
+            app.replies.clear();
             app.change_chat_generation();
             app.compose = messages::Compose::None;
             app.thumbs.clear();
@@ -949,6 +1019,12 @@ fn wire_main(ui: &AppWindow) {
                 ui.set_pinned_text(SharedString::new());
                 ui.invoke_close_commands();
                 ui.set_chat_open(false);
+                ui.set_chat_error(Default::default());
+                ui.set_chat_title(Default::default());
+                ui.set_chat_subtitle(Default::default());
+                ui.set_chat_photo(Default::default());
+                ui.set_chat_has_photo(false);
+                ui.invoke_set_composer(Default::default());
                 ui.set_info_open(false);
                 ui.set_bar_mode(SharedString::new());
                 ui.set_selecting_id(-1);
@@ -1035,6 +1111,7 @@ fn merge_first_dialog_page(
 /// Refreshes the first page of dialogs and the open chat after a reconnect or
 /// long idle period so channel posts missed while away appear without restart.
 fn sync_after_idle() {
+    if ui().is_none_or(|w| w.get_stage() != "ready") { return; }
     let Some((epoch, open_chat)) = with_app(|app| {
         if app.dialogs_loading {
             return None;
@@ -1090,7 +1167,7 @@ pub(crate) fn prefetch_top() {
         app.prefetched = true;
         app.dialogs
             .iter()
-            .filter(|d| !d.archived)
+            .filter(|d| !d.archived && !chat_password::protected(d.id))
             .take(settings::PREFETCH_CHATS)
             .map(|d| d.id)
             .collect()
@@ -1107,6 +1184,7 @@ pub(crate) fn prefetch_top() {
 }
 
 fn more_dialogs() {
+    if ui().is_none_or(|w| w.get_stage() != "ready") { return; }
     let go = with_app(|app| {
         let go = !app.dialogs_loading && !app.dialogs_done;
         app.dialogs_loading |= go;
@@ -1149,6 +1227,7 @@ fn more_dialogs() {
 /// Fetches a chat photo (from the disk cache when it is there) and shrinks it
 /// to the size it is drawn at.
 fn request_avatar(peer: i64) {
+    if chat_password::protected(peer) && with_app(|a| a.chat) != Some(Some(peer)) { return; }
     let Some(Some((photo_id, px))) = with_app(|app| {
         // "Фото на аватарках" off: nothing is fetched at all.
         if !app.settings.avatars
@@ -1199,6 +1278,7 @@ fn request_sender_avatar(msg_id: i32) {
 }
 
 fn fetch_avatar(peer: i64, photo_id: String, px: u32) {
+    let epoch = with_app(|a| a.dialogs_epoch);
     run(
         async move {
             let path = chats::avatar(tg(), peer, &photo_id).await.ok()?;
@@ -1213,6 +1293,7 @@ fn fetch_avatar(peer: i64, photo_id: String, px: u32) {
         },
         move |pixels| {
             with_app(|app| {
+                if Some(app.dialogs_epoch) != epoch { return; }
                 // A failure stays "pending", so the photo is not retried in a loop.
                 let Some(pixels) = pixels else { return };
                 app.avatar_pending.remove(&peer);
@@ -1255,14 +1336,16 @@ fn open_chat(peer: i64) {
 /// "12 comments" under a channel post: opens the post's comment thread
 /// via `messages.getReplies` instead of dumping into the whole discussion group.
 fn open_discussion(message_id: i32) {
-    let Some(Some(peer)) = with_app(|app| app.chat) else {
+    let Some(Some((peer, generation))) = with_app(|app| Some((app.chat?, app.generation))) else {
         return;
     };
     run(
         async move { oxigram_core::chats::discussion(tg(), peer, message_id).await },
         move |result| match result {
             Ok((discussion_peer, thread_id)) => {
-                open_thread(peer, message_id, discussion_peer, thread_id)
+                if with_app(|a| a.generation) == Some(generation) {
+                    chat_password::request(discussion_peer, chat_password::Action::Thread(peer, message_id, thread_id));
+                }
             }
             Err(err) => menus::toast(format::error(&err)),
         },
@@ -1314,6 +1397,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
     }) else {
         return;
     };
+    profile::chat_changed();
     tg().ui.set_active_chat(Some(discussion_peer));
     with_app(reactions::load_allowed);
     run(
@@ -1349,7 +1433,7 @@ fn comments_text(comments: i32) -> String {
 }
 
 fn open_chat_at(peer: i64, target: Option<i32>) {
-    open_chat_internal(peer, target, true);
+    chat_password::request(peer, chat_password::Action::Open(target, true));
 }
 
 pub(crate) fn navigate_chat_soon(forward: bool) {
@@ -1358,7 +1442,7 @@ pub(crate) fn navigate_chat_soon(forward: bool) {
 
 fn navigate_chat(forward: bool) {
     if let Some(ui) = ui() {
-        if ui.get_stage() != "ready" || ui.get_schedule_open() || ui.get_space_open() {
+        if ui.get_stage() != "ready" || ui.get_schedule_open() || ui.get_space_open() || !ui.get_chat_password_mode().is_empty() {
             return;
         }
         if ui.get_viewer_open() {
@@ -1382,7 +1466,7 @@ fn navigate_chat(forward: bool) {
     }
     let next = with_app(|app| app.nav_history.step(forward, app.chat.is_some())).flatten();
     if let Some((peer, target)) = next {
-        open_chat_internal(peer, target, false);
+        chat_password::request(peer, chat_password::Action::Open(target, false));
     }
 }
 
@@ -1757,7 +1841,7 @@ impl App {
             }
         }
         for (index, id) in self.shown.iter().enumerate() {
-            if *id == peer
+            if *id == peer && !chat_password::protected(peer)
                 && let Some(mut item) = self.dialog_model.row_data(index)
             {
                 item.photo = photo.clone();
@@ -1783,7 +1867,7 @@ impl App {
     fn unread_total(&self) -> i32 {
         self.dialogs
             .iter()
-            .filter(|d| !d.muted && !d.archived)
+            .filter(|d| !d.muted && !d.archived && !chat_password::protected(d.id))
             .map(|d| d.unread)
             .sum()
     }
@@ -1809,6 +1893,15 @@ impl App {
     pub(crate) fn dialog_item(&self, d: &DialogRow) -> DialogItem {
         let title = format::dialog_title(d);
         let saved = d.kind == "saved";
+        if chat_password::protected(d.id) {
+            return DialogItem {
+                initial: format::initial(&title).into(), title: title.into(),
+                color: format::avatar_color(d.id), preview: tr!("Password protected").into(),
+                saved, active: self.chat == Some(d.id), kind: d.kind.clone().into(),
+                archived: d.archived, pinned: d.pinned || self.local_pins.contains(&d.id),
+                muted: d.muted, ..Default::default()
+            };
+        }
         let ticks = if d.last_outgoing && (d.kind == "user" || d.kind == "group") && d.last_id > 0 {
             if d.last_id <= d.read_outbox { 2 } else { 1 }
         } else {
@@ -1895,7 +1988,7 @@ impl App {
             .dialogs
             .iter()
             .filter(|d| match (needle.is_empty(), self.show_archive) {
-                (false, _) => true,
+                (false, _) => !chat_password::protected(d.id),
                 (true, true) => d.archived,
                 (true, false) => folders::keep(d),
             })
@@ -2291,7 +2384,7 @@ impl App {
                 } => {
                     if let Some(ui) = self.ui.upgrade() {
                         if incoming || ui.get_voice_incoming() {
-                            call_panel::ring(incoming);
+                            call_panel::ring(incoming && !chat_password::protected(user));
                         }
                         ui.set_voice_incoming(incoming);
                         ui.set_voice_time(call_panel::update(id, connected));
@@ -2303,11 +2396,14 @@ impl App {
                                 let _ = slint::invoke_from_event_loop(move || menus::toast(status));
                             }
                         } else {
-                            let name = self
-                                .dialog(user)
-                                .map(format::dialog_title)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| user.to_string());
+                            let name = if chat_password::protected(user) {
+                                tr!("Password protected")
+                            } else {
+                                self.dialog(user)
+                                    .map(format::dialog_title)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| user.to_string())
+                            };
                             ui.set_voice_id(id.to_string().into());
                             ui.set_voice_name(name.into());
                             ui.set_voice_status(status.into());

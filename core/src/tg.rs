@@ -24,6 +24,8 @@ use crate::vault;
 use crate::store::{self, Db, session::SqliteSession};
 use crate::updates::{self, UiSink};
 
+#[path = "chat_password.rs"]
+mod chat_password;
 #[path = "space.rs"]
 pub mod space;
 
@@ -127,6 +129,7 @@ pub struct Telegram {
     /// Wrong passcodes in a row, and when the last one was entered.
     failures: std::sync::Mutex<(u32, Option<std::time::Instant>)>,
     space: std::sync::Mutex<space::Session>,
+    chat_gate: std::sync::Mutex<chat_password::Gate>,
 }
 
 const KEYS_SEALED: &str = "keys.enc";
@@ -161,6 +164,7 @@ impl Telegram {
             locked: std::sync::atomic::AtomicBool::new(passcode),
             failures: std::sync::Mutex::new((0, None)),
             space: Default::default(),
+            chat_gate: Default::default(),
             config_dir,
             data_dir,
             inner: Mutex::new(Inner {
@@ -223,6 +227,7 @@ impl Telegram {
             return self.current(&mut inner).await;
         }
 
+        self.require_no_chat_passwords()?;
         // Authorization keys are bound to the api_id they were created with.
         self.forget_account(&mut inner).await?;
         // Telegram only validates the keys when a login code is requested
@@ -234,6 +239,7 @@ impl Telegram {
 
     pub async fn clear_keys(&self) -> Result<UiState, UiError> {
         let mut inner = self.inner.lock().await;
+        self.require_no_chat_passwords()?;
         self.forget_account(&mut inner).await?;
         config::clear_keys(&self.config_dir)?;
         vault::shred(&self.config_dir.join(KEYS_SEALED));
@@ -554,6 +560,7 @@ impl Telegram {
 
     /// Stops the network task and returns the session it was using.
     async fn disconnect(&self, inner: &mut Inner) -> Option<Arc<SqliteSession>> {
+        self.lock_chats();
         inner.login = Login::Idle;
         *self.dialog_cursor.lock().await = None;
         let connection = inner.connection.take()?;
@@ -760,7 +767,7 @@ impl Telegram {
     pub async fn enable_passcode(&self, passcode: &str) -> Result<(), UiError> {
         let mut inner = self.inner.lock().await;
         if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
-        if self.passcode_on() {
+        if self.key().is_some() || vault::path(&self.config_dir).try_exists()? {
             return Err(UiError::new("PASSCODE_SET", "a passcode is already set"));
         }
         if !vault::valid_passcode(passcode) {
@@ -809,6 +816,7 @@ impl Telegram {
         let mut inner = self.inner.lock().await;
         if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
         let key = self.verify(passcode).await?;
+        self.require_no_chat_passwords()?;
         self.space_before_passcode()?;
         self.disconnect(&mut inner).await;
         let key = Arc::new(key);
@@ -837,6 +845,7 @@ impl Telegram {
             return Err(UiError::new("PASSCODE_SHORT", "at least 4 characters"));
         }
         let old_key = self.verify(old).await?;
+        self.require_no_chat_passwords()?;
         let new_passcode = new.to_owned();
         let (file, key) = tokio::task::spawn_blocking(move || vault::create(&new_passcode))
             .await
@@ -990,6 +999,96 @@ mod tests {
         ["oxigram.db", "oxigram.db-wal"].iter().any(|name| {
             std::fs::read(dir.join(name)).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
         })
+    }
+
+    #[tokio::test]
+    async fn chat_password() {
+        async fn sign_in(tg: &Telegram) {
+            let mut inner = tg.inner.lock().await;
+            inner.keys = ApiKeys::parse(1, "0123456789abcdef0123456789abcdef");
+            tg.connect(&mut inner).unwrap().me = Some(Me {
+                id: 7, name: String::new(), username: None, phone: None, photo_id: None,
+            });
+        }
+        let _turn = vault::MEDIA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("oxi-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tg = Telegram::new(dir.clone(), dir.clone(), dir.join("cache"));
+        sign_in(&tg).await;
+        assert!(tg.chat_passwords(7).await.unwrap().is_empty());
+        assert_eq!(tg.set_chat_password(7, -3, "secret").await.unwrap_err().code, "PASSCODE_NONE");
+        tg.enable_passcode("1234").await.unwrap();
+        sign_in(&tg).await;
+        {
+            let mut row = dialog("group");
+            row.id = -3;
+            let db = tg.handles().await.unwrap().db;
+            store::chats::save_dialogs(&mut db.lock().unwrap(), 0, &[row]).unwrap();
+        }
+        let previews = || crate::chats::cached_dialogs(&tg);
+        assert_eq!(previews().await.unwrap()[0].last_text, "last words");
+        assert!(tg.set_chat_password(8, -3, "secret").await.is_err());
+        assert!(tg.set_chat_password(7, 0, "secret").await.is_err());
+        assert!(tg.set_chat_password(7, -3, "abc").await.is_err());
+        let mut snapshot = tg.space_read(7).await.unwrap();
+        snapshot.chats.push(crate::space::Chat { peer: -3, ..Default::default() });
+        tg.space_write(snapshot).await.unwrap();
+        assert_eq!(tg.set_chat_password(7, -3, "secret").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        let mut snapshot = tg.space_read(7).await.unwrap();
+        snapshot.chats.clear();
+        tg.space_write(snapshot).await.unwrap();
+        assert!(tg.set_chat_password(7, -3, "1234").await.is_err());
+        tg.set_chat_password(7, -3, "secret").await.unwrap();
+        assert_eq!(tg.chat_passwords(7).await.unwrap(), [-3]);
+        assert!(previews().await.unwrap()[0].last_text.is_empty());
+        let mut snapshot = tg.space_read(7).await.unwrap();
+        snapshot.chats.push(crate::space::Chat { peer: -3, ..Default::default() });
+        assert_eq!(tg.space_write(snapshot).await.unwrap_err().code, "CHAT_LOCKED");
+        assert!(!std::fs::read_to_string(vault::path(&dir)).unwrap().contains("secret"));
+        let original = vault::load(&dir).unwrap();
+        let mut damaged = original.clone();
+        damaged.passes = u32::MAX;
+        assert!(matches!(vault::unlock(&damaged, "1234"), Err(vault::VaultError::Damaged)));
+        damaged = original.clone();
+        damaged.check.pop();
+        vault::save(&dir, &damaged).unwrap();
+        assert_eq!(tg.chat_passwords(7).await.unwrap_err().code, "CHAT_PASSWORD_DAMAGED");
+        assert!(tg.set_chat_password(7, -3, "another").await.is_err());
+        assert!(previews().await.is_err());
+        assert_eq!(vault::load(&dir).unwrap(), damaged);
+        vault::save(&dir, &original).unwrap();
+        assert_eq!(tg.set_chat_password(7, -3, "another").await.unwrap_err().code, "CHAT_PASSWORD_SET");
+        assert_eq!(tg.disable_passcode("1234").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
+        assert_eq!(tg.change_passcode("1234", "9876").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
+        assert_eq!(tg.clear_keys().await.err().unwrap().code, "CHAT_PASSWORD_RESET_REQUIRED");
+        let history = || crate::chats::cached_history(&tg, -3, None, 1);
+        assert_eq!(history().await.unwrap_err().code, "CHAT_LOCKED");
+        tg.unlock_chat(7, -3, "secret").await.unwrap();
+        history().await.unwrap();
+        assert!(crate::chats::space_history(&tg, 7, -3).await.is_err());
+        assert!(tg.unlock_chat(7, -4, "secret").await.is_err());
+        assert!(tg.unlock_chat(8, -3, "secret").await.is_err());
+        tg.lock_chats();
+        assert_eq!(history().await.unwrap_err().code, "CHAT_LOCKED");
+        tg.unlock_chat(7, -3, "secret").await.unwrap();
+        tg.lock().await.unwrap();
+        assert!(tg.unlock_chat(7, -3, "secret").await.is_err());
+        tg.unlock("1234").await.unwrap();
+        sign_in(&tg).await;
+        assert_eq!(history().await.unwrap_err().code, "CHAT_LOCKED");
+        for _ in 0..3 {
+            assert_eq!(tg.remove_chat_password(7, -3, "wrong").await.unwrap_err().code, "PASSCODE_WRONG");
+        }
+        tg.lock_chats();
+        assert_eq!(tg.unlock_chat(7, -3, "secret").await.unwrap_err().code, "PASSCODE_WAIT");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        tg.remove_chat_password(7, -3, "secret").await.unwrap();
+        assert_eq!(vault::load(&dir).unwrap().version, 1);
+        assert_eq!(previews().await.unwrap()[0].last_text, "last words");
+        assert!(tg.chat_passwords(7).await.unwrap().is_empty());
+        tg.lock().await.unwrap();
+        drop(tg);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

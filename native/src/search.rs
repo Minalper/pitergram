@@ -119,6 +119,14 @@ impl State {
         }
     }
 
+    pub fn clear_global(&mut self, ui: &AppWindow) {
+        GLOBAL_SEQ.fetch_add(1, Ordering::SeqCst);
+        self.clear_found();
+        self.strangers.clear();
+        self.joinable.clear();
+        ui.set_found_note(Default::default());
+    }
+
     fn clear_found(&mut self) {
         self.chat_peers.clear();
         self.message_peers.clear();
@@ -543,7 +551,7 @@ fn show_found(app: &mut App, messages: Vec<FoundMessage>, chats: Vec<FoundChat>)
     // Chats by @username and by name, unless they are own chats already
     // (those are in the "Чаты" part above).
     for chat in chats {
-        if app.dialogs.iter().any(|d| d.id == chat.id) || app.shown.contains(&chat.id) {
+        if crate::chat_password::protected(chat.id) || app.dialogs.iter().any(|d| d.id == chat.id) || app.shown.contains(&chat.id) {
             continue;
         }
         if app.dialog(chat.id).is_none() {
@@ -560,6 +568,7 @@ fn show_found(app: &mut App, messages: Vec<FoundMessage>, chats: Vec<FoundChat>)
     let mut items = Vec::with_capacity(messages.len());
     for hit in &messages {
         let peer = hit.message.peer_id;
+        if crate::chat_password::protected(peer) { continue; }
         if app.dialog(peer).is_none() {
             let row = stranger_row(peer, &hit.peer.kind, &hit.peer.title, hit.peer.photo_id.clone());
             app.search.strangers.insert(peer, row);

@@ -10,6 +10,7 @@ pub fn init(window: &AppWindow) {
         let Some(peer) = with_app(|a| a.shown.get(index as usize).copied()).flatten() else {
             return;
         };
+        if crate::chat_password::protected(peer) { return; }
         window.set_stream_selected(index);
         window.set_stream_count(-1);
         run(
@@ -39,6 +40,8 @@ pub fn init(window: &AppWindow) {
 
 pub fn toggle() {
     let Some(window) = ui() else { return };
+    if !window.get_chat_password_mode().is_empty() { return; }
+    crate::chat_password::leave();
     notify::toggle_streaming();
     let current = if notify::streaming() || window.get_stage() != "ready" || window.get_space_open()
     {

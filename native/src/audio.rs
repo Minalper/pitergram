@@ -818,7 +818,7 @@ fn step(forward: bool) {
     }
 }
 
-fn stop() {
+pub(crate) fn stop() {
     with_track(|slot| *slot = None);
     TIMER.with(|timer| timer.stop());
     publish();

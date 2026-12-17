@@ -266,7 +266,9 @@ fn telegram_username(url: &str) -> Option<String> {
 /// the name does not resolve.
 fn open_username(name: String, fallback: Option<String>) {
     let query = name.clone();
+    let generation = with_app(|a| a.generation);
     run(async move { actions::resolve_username(tg(), &query).await }, move |result| match result {
+        _ if with_app(|a| a.generation) != generation => (),
         Ok(chat) => {
             with_app(|app| crate::search::remember_stranger(app, &chat));
             crate::open_chat(chat.id);

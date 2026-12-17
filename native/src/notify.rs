@@ -34,6 +34,11 @@ pub fn streaming() -> bool {
     STREAM_EPOCH.load(Ordering::SeqCst) & 1 != 0
 }
 
+pub fn invalidate() {
+    let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
+    STREAM_EPOCH.fetch_add(2, Ordering::SeqCst);
+}
+
 pub fn toggle_streaming() {
     let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
     STREAM_EPOCH.fetch_add(1, Ordering::SeqCst);
@@ -79,15 +84,15 @@ impl Notifier for SystemNotifier {
         SHOWN.load(Ordering::Relaxed) && FOCUSED.load(Ordering::Relaxed)
     }
 
-    fn show(&self, title: String, body: String, avatar: Option<(i64, String)>) {
+    fn show(&self, peer: Option<i64>, title: String, body: String, avatar: Option<String>) {
         let epoch = STREAM_EPOCH.load(Ordering::SeqCst);
-        if !can_present(epoch) {
+        if !can_present(epoch) || !crate::chat_password::preview(peer) {
             return;
         }
         // With a passcode cached pictures are sealed; the system's
         // notification could not read them (and must not get a plain copy).
         let avatar = avatar.filter(|_| !crate::tg().passcode_on());
-        let Some((peer, photo)) = avatar else {
+        let Some((peer, photo)) = peer.zip(avatar) else {
             present(epoch, &title, &body, None);
             return;
         };

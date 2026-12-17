@@ -42,8 +42,18 @@ pub struct PeerSummary {
 
 /// The dialog list as it was last seen, for an instant first paint.
 pub async fn cached_dialogs(tg: &Telegram) -> Result<Vec<DialogRow>, UiError> {
-    let Handles { db, .. } = tg.handles().await?;
-    with_db(&db, |conn| cache::load_dialogs(conn))
+    let Handles { db, owner, .. } = tg.handles().await?;
+    let mut rows = with_db(&db, |conn| cache::load_dialogs(conn))?;
+    redact_previews(&mut rows, &tg.chat_passwords(owner).await?);
+    Ok(rows)
+}
+
+fn redact_previews(rows: &mut [DialogRow], protected: &[i64]) {
+    for row in rows {
+        if protected.contains(&row.id) {
+            row.last_text.clear();
+        }
+    }
 }
 
 /// Fetches the next page of dialogs; `reset` starts over from the top.
@@ -57,7 +67,7 @@ pub async fn load_dialogs(tg: &Telegram, reset: bool) -> Result<DialogPage, UiEr
 }
 
 async fn load_dialogs_page(tg: &Telegram, reset: bool) -> Result<DialogPage, UiError> {
-    let Handles { client, db, .. } = tg.handles().await?;
+    let Handles { client, db, owner, .. } = tg.handles().await?;
     let mut guard = tg.dialog_cursor.lock().await;
     if reset || guard.is_none() {
         *guard = Some(DialogCursor {
@@ -91,6 +101,8 @@ async fn load_dialogs_page(tg: &Telegram, reset: bool) -> Result<DialogPage, UiE
     let start = cursor.loaded;
     cursor.loaded += rows.len();
     with_db(&db, |conn| cache::save_dialogs(conn, start, &rows))?;
+    drop(guard);
+    redact_previews(&mut rows, &tg.chat_passwords(owner).await?);
     Ok(DialogPage {
         dialogs: rows,
         done,
@@ -104,7 +116,7 @@ pub async fn cached_history(
     before_id: Option<i32>,
     limit: usize,
 ) -> Result<Vec<MessageRow>, UiError> {
-    let Handles { db, .. } = tg.handles().await?;
+    let Handles { db, .. } = tg.chat_handles(peer_id).await?;
     let limit = limit.clamp(1, MAX_HISTORY_PAGE);
     with_db(&db, |conn| cache::load_messages(conn, peer_id, before_id, limit))
 }
@@ -115,6 +127,9 @@ pub async fn space_history(tg: &Telegram, owner: i64, peer: i64) -> Result<Vec<M
     if handles.owner != owner || tg.is_locked() {
         return Err(UiError::new("STALE", "Account changed"));
     }
+    if tg.chat_passwords(owner).await?.contains(&peer) {
+        return Err(UiError::new("CHAT_LOCKED", "Cannot copy a password-protected chat"));
+    }
     with_db(&handles.db, |conn| cache::load_messages(conn, peer, None, MAX_HISTORY_PAGE))
 }
 
@@ -122,7 +137,7 @@ pub async fn cached_keyboard(
     tg: &Telegram,
     peer_id: i64,
 ) -> Result<Option<(i32, cache::ReplyKeyboard, i32)>, UiError> {
-    let Handles { db, .. } = tg.handles().await?;
+    let Handles { db, .. } = tg.chat_handles(peer_id).await?;
     with_db(&db, |conn| cache::load_keyboard(conn, peer_id))
 }
 
@@ -134,7 +149,7 @@ pub async fn history(
     before_id: Option<i32>,
     limit: usize,
 ) -> Result<Vec<MessageRow>, UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let limit = limit.clamp(1, MAX_HISTORY_PAGE);
 
@@ -150,6 +165,7 @@ pub async fn history(
     with_db(&handles.db, |conn| {
         cache::sync_history_page(conn, peer_id, before_id, limit, &rows)
     })?;
+    tg.check_chat(handles.owner, peer_id).await?;
     Ok(rows)
 }
 
@@ -176,7 +192,7 @@ pub async fn shared_media(
         "pinned" => F::InputMessagesFilterPinned,
         _ => return Err(UiError::new("BAD_REQUEST", "unknown media kind")),
     };
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let limit = limit.clamp(1, MAX_HISTORY_PAGE);
     let mut iter = handles
@@ -191,6 +207,7 @@ pub async fn shared_media(
     while let Some(message) = iter.next().await? {
         rows.push(message_row(&message, peer_id));
     }
+    tg.check_chat(handles.owner, peer_id).await?;
     Ok(rows)
 }
 
@@ -249,7 +266,7 @@ pub async fn send_text(
     literal: bool,
 ) -> Result<MessageRow, UiError> {
     let (plain, entities) = prepare_text(text, literal)?;
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let message = grammers_client::message::InputMessage::new()
         .text(plain)
@@ -274,7 +291,7 @@ pub async fn messages_by_id(
     peer_id: i64,
     ids: &[i32],
 ) -> Result<Vec<(i32, Option<MessageRow>)>, UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let mut out = Vec::with_capacity(ids.len());
     // Telegram takes up to 100 IDs per request.
@@ -284,12 +301,13 @@ pub async fn messages_by_id(
             out.push((*id, message.map(|m| message_row(&m, peer_id))));
         }
     }
+    tg.check_chat(handles.owner, peer_id).await?;
     Ok(out)
 }
 
 /// Tells Telegram the chat was read, as official clients do when it is opened.
 pub async fn mark_read(tg: &Telegram, peer_id: i64) -> Result<(), UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     handles.client.mark_as_read(peer).await?;
     with_db(&handles.db, |conn| cache::clear_unread(conn, peer_id))
@@ -300,6 +318,7 @@ pub async fn mark_read(tg: &Telegram, peer_id: i64) -> Result<(), UiError> {
 pub async fn message_image(tg: &Telegram, peer_id: i64, message_id: i32) -> Result<String, UiError> {
     let dir = tg.cache_dir.join("messages");
     // The format is only known once the message is fetched, so look for both.
+    let handles = tg.chat_handles(peer_id).await?;
     for ext in ["jpg", "webp"] {
         let path = dir.join(format!("{peer_id}_{message_id}.{ext}"));
         if path.is_file() {
@@ -307,7 +326,6 @@ pub async fn message_image(tg: &Telegram, peer_id: i64, message_id: i32) -> Resu
         }
     }
 
-    let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let _permit = tg.downloads.acquire().await.map_err(UiError::internal)?;
     // Refetching the message also yields a fresh file reference.
@@ -387,6 +405,7 @@ pub async fn message_file(
         [const { tokio::sync::Mutex::const_new(()) }; 64];
     let key = (peer_id.rotate_left(17) ^ i64::from(message_id)) as usize;
     let _lock = FILE_LOCKS[key % FILE_LOCKS.len()].lock().await;
+    let handles = tg.chat_handles(peer_id).await?;
     for ext in ["mp4", "webm", "ogg", "mp3", "m4a", "jpg", "png", "webp", "gif"] {
         let path = dir.join(format!("{peer_id}_{message_id}.{ext}"));
         if path.is_file() {
@@ -394,7 +413,6 @@ pub async fn message_file(
         }
     }
 
-    let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let message = handles
         .client
@@ -422,7 +440,7 @@ pub async fn message_file(
 /// The discussion group of a channel post: the chat and the message in it
 /// that holds the comments to `message_id`.
 pub async fn discussion(tg: &Telegram, peer_id: i64, message_id: i32) -> Result<(i64, i32), UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let tl::enums::messages::DiscussionMessage::Message(discussion) = handles
         .client
@@ -446,7 +464,7 @@ pub async fn replies(
     before_id: Option<i32>,
     limit: usize,
 ) -> Result<Vec<MessageRow>, UiError> {
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let limit = limit.clamp(1, MAX_HISTORY_PAGE);
     let res = handles
@@ -491,6 +509,7 @@ pub async fn replies(
         .collect();
     // Newest first (highest id first), matching `history`.
     rows.sort_by(|a, b| b.id.cmp(&a.id));
+    tg.check_chat(handles.owner, peer_id).await?;
     Ok(rows)
 }
 

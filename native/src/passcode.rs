@@ -146,8 +146,9 @@ fn done(result: Result<(), oxigram_core::error::UiError>, ok: &str) {
     }
 }
 
-fn unlock_error(err: &oxigram_core::error::UiError) -> String {
+pub(crate) fn unlock_error(err: &oxigram_core::error::UiError) -> String {
     match err.code.as_str() {
+        "CHAT_PASSWORD_RESET_REQUIRED" => tr!("Remove chat passwords first."),
         "SPACE_RESET_REQUIRED" => tr!("Remove the second code and all local copies in Hidden potato first."),
         "PASSCODE_WRONG" => tr!("Wrong passcode"),
         "PASSCODE_WAIT" => tr!(
@@ -155,7 +156,7 @@ fn unlock_error(err: &oxigram_core::error::UiError) -> String {
             err.wait_seconds.unwrap_or(1)
         ),
         "PASSCODE_SHORT" => tr!("At least 4 characters are needed"),
-        "PASSCODE_DAMAGED" => tr!("The encrypted data is damaged"),
+        "CHAT_PASSWORD_DAMAGED" | "PASSCODE_DAMAGED" => tr!("The encrypted data is damaged"),
         _ => format::error(err),
     }
 }

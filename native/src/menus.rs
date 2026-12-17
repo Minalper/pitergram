@@ -40,6 +40,7 @@ pub fn wire(window: &AppWindow) {
         crate::load_dialogs();
     });
     window.on_open_settings(|| {
+        crate::chat_password::leave();
         if let Some(ui) = ui() {
             ui.set_cache_text(format_size(tg().cache_size()).into());
             crate::settings::fill(&ui);
@@ -196,6 +197,10 @@ fn update(peer: i64, change: impl FnOnce(&mut DialogRow)) {
 }
 
 pub(crate) fn dialog_action(peer: i64, name: &str) {
+    if name == "delete" && crate::chat_password::protected(peer) {
+        toast(tr!("Remove chat passwords first."));
+        return;
+    }
     if name == "open" {
         open_chat(peer);
         return;
@@ -298,22 +303,11 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
                         let was_open = with_app(|app| {
                             app.dialogs.retain(|d| d.id != peer);
                             app.local_pins.retain(|&id| id != peer);
-                            let open = app.chat == Some(peer);
-                            if open {
-                                app.chat = None;
-                                // Late replies for this chat are dropped.
-                                app.change_chat_generation();
-                                app.set_messages(Vec::new());
-                                if let Some(ui) = app.ui.upgrade() {
-                                    ui.invoke_close_commands();
-                                    ui.set_chat_open(false);
-                                }
-                            }
                             app.refresh_dialogs();
-                            open
+                            app.chat == Some(peer)
                         });
-                        if was_open == Some(true) {
-                            tg().ui.set_active_chat(None);
+                        if was_open == Some(true) && let Some(w) = ui() {
+                            w.invoke_close_chat();
                         }
                     });
                 },
@@ -403,7 +397,6 @@ pub(crate) fn signed_out(state: oxigram_core::tg::UiState) {
     // Chats, messages, pictures, search, profile, viewer, drafts.
     crate::forget_view();
     crate::drafts::clear();
-    crate::contacts::clear();
     with_app(|app| {
         app.me_id = 0;
         app.me_photo_id = None;

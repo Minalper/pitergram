@@ -3853,6 +3853,14 @@ export component AppWindow inherits Window {
 
     // Profile column of the open chat
     in-out property <bool> info-open;
+    in property <bool> chat-protected;
+    in property <string> chat-password-mode;
+    in property <string> chat-password-error;
+    in property <bool> chat-password-busy;
+    callback manage-chat-password();
+    callback cancel-chat-password();
+    callback submit-chat-password(string, string);
+    public function clear-dialog-filter() { search.text = ""; }
     in property <bool> info-loading;
     in property <string> info-error;
     in property <string> info-title;
@@ -4322,7 +4330,7 @@ export component AppWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         visible: !root.streaming && !root.space-visible;
-        enabled: !root.streaming && !root.space-visible;
+        enabled: !root.streaming && !root.space-visible && root.chat-password-mode == "";
         width: root.width;
         height: root.height;
         capture-key-pressed(event) => {
@@ -6353,6 +6361,16 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        HorizontalLayout {
+                            padding: 10px;
+                            Button {
+                                kind: "ghost";
+                                text: root.chat-protected ? @tr("Remove chat password") : @tr("Set chat password");
+                                accessible-role: button; accessible-label: self.text;
+                                accessible-action-default => { root.manage-chat-password(); }
+                                clicked => { root.manage-chat-password(); }
+                            }
+                        }
                         if root.info-can-mute: Rectangle {
                             height: 48px;
                             background: info-mute.has-hover ? Theme.hover : transparent;
@@ -8349,6 +8367,57 @@ export component AppWindow inherits Window {
             font-size: 14px;
         }
     }
+    }
+
+    if root.stage == "ready" && !root.streaming && !root.space-open && root.chat-password-mode != "": password-dialog := FocusScope {
+        width: root.width; height: root.height;
+        property <bool> setting: root.chat-password-mode == "set";
+        property <bool> removing: root.chat-password-mode == "remove";
+        function submit() {
+            if (!root.chat-password-busy && password.text != "") {
+                root.submit-chat-password(password.text, repeated.text);
+                password.text = ""; repeated.text = "";
+            }
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancel-chat-password(); return accept; }
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "l" || event.text == "L" || event.text == "д" || event.text == "Д" || event.text == "\u{c}")) {
+                root.lock-now(); return accept;
+            }
+            reject
+        }
+        Modal {
+            title: password-dialog.setting ? @tr("Set chat password") : password-dialog.removing ? @tr("Remove chat password") : @tr("Unlock chat");
+            close => { root.cancel-chat-password(); }
+            Text {
+                text: @tr("Only on this device. This password does not add end-to-end encryption.");
+                wrap: word-wrap; color: Theme.dim; font-size: 14px;
+            }
+            password := Field {
+                password: true; enabled: !root.chat-password-busy;
+                placeholder: password-dialog.setting ? @tr("New passcode (at least 4 characters)") : @tr("Password");
+                init => { self.grab-focus(); }
+                accepted => { if (password-dialog.setting) { repeated.grab-focus(); } else { password-dialog.submit(); } }
+            }
+            repeated := Field {
+                visible: password-dialog.setting; height: password-dialog.setting ? 40px : 0px;
+                password: true; enabled: password-dialog.setting && !root.chat-password-busy;
+                placeholder: @tr("Repeat passcode");
+                accepted => { password-dialog.submit(); }
+            }
+            if root.chat-password-error != "": Text {
+                text: root.chat-password-error; color: Theme.text; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Button { text: @tr("Cancel"); kind: "ghost"; enabled: !root.chat-password-busy; clicked => { root.cancel-chat-password(); } }
+                Button {
+                    text: root.chat-password-busy ? "…" : password-dialog.setting ? @tr("Save") : password-dialog.removing ? @tr("Remove") : @tr("Unlock");
+                    enabled: !root.chat-password-busy && password.text != "";
+                    clicked => { password-dialog.submit(); }
+                }
+            }
+        }
     }
 
     if !root.streaming && root.space-visible: space := FocusScope {

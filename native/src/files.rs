@@ -181,7 +181,9 @@ fn prepare(row: MessageRow, ready: fn(MessageRow, Attachment)) {
                 return;
             }
             PINNING.with_borrow_mut(|pending| pending.remove(&key));
-            if !downloads::allowed() || with_app(|app| app.me_id) != Some(owner) {
+            if !downloads::allowed() || with_app(|app| app.me_id) != Some(owner)
+                || (crate::chat_password::protected(key.0) && with_app(|a| a.chat) != Some(Some(key.0)))
+            {
                 return;
             }
             match result {

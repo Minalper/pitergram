@@ -1,9 +1,11 @@
 <p align="center"><img src="native/icons/128x128.png" width="96" alt="Зелёная иконка Pitergram"></p>
 <h1 align="center">Pitergram</h1>
 <p align="center">Для тех, кто хочет читать мемы, пока компьютер занят чем-нибудь ещё. 🥔<br>Неофициальный Telegram для Windows x64 и macOS на Rust и Slint.<br>Форк <a href="https://github.com/Timon2306/oxigram">Oxigram</a> от Timon2306.</p>
-<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.6.0-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.6.0.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
+<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.6.1-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.6.1.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
 
-## Что попробовать в 0.6.0
+## Что попробовать в 0.6.1
+
+- **Пароль чата.** Включи код приложения, затем открой профиль чата и задай другой пароль. После выхода из чата снова потребуется пароль. Сначала удали копию из второго пространства, если она есть. Это блокировка на устройстве: история в локальной базе защищена основным ключом, а шифрование Telegram не меняется. Перед откатом на старую версию сними пароли чатов, иначе старая версия не откроет профиль.
 
 На **macOS 12 и новее** открой DMG и перетащи Pitergram в «Программы». В образе есть версии для Intel и Apple Silicon. Подпись локальная, без нотариального заверения Apple. Проверь SHA-256 перед установкой. Обновления на Mac устанавливаются вручную.
 

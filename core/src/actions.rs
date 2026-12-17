@@ -1063,7 +1063,7 @@ pub async fn search_chat(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let handles = tg.handles().await?;
+    let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let mut iter = handles
         .client
@@ -1074,6 +1074,7 @@ pub async fn search_chat(
     while let Some(message) = iter.next().await? {
         rows.push(chats::message_row(&message, peer_id));
     }
+    tg.check_chat(handles.owner, peer_id).await?;
     Ok(rows)
 }
 
@@ -1109,5 +1110,7 @@ pub async fn search_global(
             peer: chats::peer_summary(message.peer()),
         });
     }
+    let protected = tg.chat_passwords(handles.owner).await?;
+    found.retain(|hit| !protected.contains(&hit.message.peer_id));
     Ok(found)
 }
