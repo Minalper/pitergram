@@ -1,5 +1,6 @@
 name: Pitergram macOS Universal
 on:
+  workflow_call:
   push:
     tags: ['macos-*-beta.*']
 permissions:
@@ -7,7 +8,7 @@ permissions:
 jobs:
   universal:
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
     env:
@@ -23,12 +24,21 @@ jobs:
           rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
           rustup override set stable
       - name: Test on macOS
-        run: cargo test --locked --release --no-default-features -p oxigram-core -p oxigram-native --target "$(rustc -vV | awk '/^host:/ {print $2}')" -- --test-threads=1
+        run: cargo test --locked --release --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native --target "$(rustc -vV | awk '/^host:/ {print $2}')" -- --test-threads=1
       - name: Build Apple Silicon and Intel
-        run: cargo build --locked --release --no-default-features -p oxigram-native --target aarch64-apple-darwin --target x86_64-apple-darwin
+        run: cargo build --locked --release --no-default-features --features oxigram-native/plugins -p oxigram-native --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Package, verify both slices and launch from DMG
         run: bash packaging/macos.sh
+      - name: Pass verified DMG to stable release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-dist
+          path: target/mac-dist/*
+          if-no-files-found: error
+          retention-days: 5
       - name: Publish separate Mac preview
+        if: startsWith(github.ref, 'refs/tags/macos-')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

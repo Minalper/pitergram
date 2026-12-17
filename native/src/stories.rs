@@ -205,10 +205,10 @@ fn pick(index: i32) {
                 match media {
                     Payload::Photo(img) => frame(ui, s, img.as_raw(), img.width(), img.height()),
                     Payload::Video(bytes) => {
-                        #[cfg(windows)]
+                        #[cfg(any(windows, target_os = "macos"))]
                         {
                             s.player = video::open_memory(
-                                &bytes,
+                                bytes,
                                 video::Options {
                                     autoplay: true,
                                     looped: false,
@@ -219,6 +219,7 @@ fn pick(index: i32) {
                             )
                             .ok();
                         }
+                        #[cfg(not(any(windows, target_os = "macos")))]
                         drop(bytes);
                         if s.player.is_some() {
                             s.video_started = Some(Instant::now());

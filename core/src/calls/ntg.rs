@@ -1,4 +1,4 @@
-use super::{Result, abi::*, error};
+use super::{AudioAction, Choices, Result, abi::*, error, microphone};
 use grammers_client::tl::{enums, types};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -40,6 +40,8 @@ exports! {
     create_p2p_call: unsafe extern "C" fn(Handle,i64)->i32,
     on_signaling_data_callback: unsafe extern "C" fn(Handle,Signal,Handle)->i32,
     on_connection_change_callback: unsafe extern "C" fn(Handle,State,Handle)->i32,
+    mute: unsafe extern "C" fn(Handle,i64,*mut bool)->i32,
+    unmute: unsafe extern "C" fn(Handle,i64,*mut bool)->i32,
     get_media_devices: unsafe extern "C" fn(*mut MediaDevices)->i32,
     media_devices_free: unsafe extern "C" fn(*mut MediaDevices),
     get_protocol: unsafe extern "C" fn(*mut Protocol)->i32,
@@ -114,6 +116,7 @@ pub struct Engine {
     handle: Handle,
     id: i64,
     _sender: Box<Sender>,
+    speaker: microphone::Speaker,
 }
 // Exclusive per-call owner; the C API dispatches events on its own worker.
 unsafe impl Send for Engine {}
@@ -137,6 +140,7 @@ impl Engine {
             handle,
             id,
             _sender: sender,
+            speaker: Default::default(),
         };
         unsafe {
             check((api.on_signaling_data_callback)(handle, signal, ctx))?;
@@ -227,34 +231,126 @@ impl Engine {
             result.ok_or_else(|| error("Invalid key exchange"))
         }
     }
-    fn microphone(&self, name: &str) -> Result<CString> {
-        if name.is_empty() {
-            return Ok(cr#"{"is_microphone":true,"index":0,"uid":"","automatic_restart":true}"#.into());
-        }
-        let mut devices = MediaDevices::default();
-        let selected = unsafe {
-            check((self.api.get_media_devices)(&mut devices))?;
-            let selected = if devices.microphone.is_null() || devices.microphone_len > 4096 {
-                None
+    fn devices(&self, input: bool) -> Result<microphone::Devices> {
+        let mut list = MediaDevices::default();
+        unsafe {
+            check((self.api.get_media_devices)(&mut list))?;
+            let (ptr, len) = if input {
+                (list.microphone, list.microphone_len)
             } else {
-                let inputs = std::slice::from_raw_parts(devices.microphone, devices.microphone_len);
-                let pairs = inputs.iter().filter_map(|info| {
-                    if info.name.is_null() || info.metadata.is_null() {
-                        return None;
-                    }
-                    Some((
-                        CStr::from_ptr(info.name).to_str().ok()?,
-                        CStr::from_ptr(info.metadata).to_str().ok()?,
-                    ))
-                });
-                super::microphone::resolve(name, pairs)
+                (list.speaker, list.speaker_len)
             };
-            (self.api.media_devices_free)(&mut devices);
-            selected
+            let devices = if ptr.is_null() || len > 4096 {
+                Vec::new()
+            } else {
+                microphone::endpoints(
+                    input,
+                    std::slice::from_raw_parts(ptr, len)
+                        .iter()
+                        .filter_map(|info| {
+                            if info.name.is_null() || info.metadata.is_null() {
+                                return None;
+                            }
+                            Some((
+                                CStr::from_ptr(info.name).to_str().ok()?,
+                                CStr::from_ptr(info.metadata).to_str().ok()?,
+                            ))
+                        }),
+                )
+            };
+            (self.api.media_devices_free)(&mut list);
+            Ok(devices)
+        }
+    }
+
+    fn route(&self, input: bool, uid: Option<&str>) -> Result<()> {
+        let data = match uid {
+            None => {
+                return unsafe {
+                    check((self.api.set_stream_sources)(
+                        self.handle,
+                        self.id,
+                        1,
+                        Media::default(),
+                    ))
+                };
+            }
+            Some("") => {
+                serde_json::json!({"is_microphone":input,"index":0,"uid":"","automatic_restart":true})
+            }
+            Some(uid) => microphone::by_uid(&self.devices(input)?, uid)
+                .cloned()
+                .ok_or_else(|| error(&crate::tr!("Audio device unavailable")))?,
         };
-        selected.and_then(|data| CString::new(data.to_string()).ok()).ok_or_else(|| {
-            error(&crate::tr!("Microphone unavailable or ambiguous. Choose another in settings."))
-        })
+        let metadata =
+            CString::new(data.to_string()).map_err(|_| error("Invalid device metadata"))?;
+        let audio = Audio {
+            source: 4,
+            rate: 48000,
+            channels: 1,
+            input: metadata.as_ptr(),
+            keep_open: false,
+        };
+        // Both modes address the microphone track; playback writes the peer's audio.
+        let media = Media {
+            microphone: &audio,
+            ..Default::default()
+        };
+        unsafe {
+            check((self.api.set_stream_sources)(
+                self.handle,
+                self.id,
+                i32::from(!input),
+                media,
+            ))
+        }
+    }
+
+    pub fn audio(&mut self, action: AudioAction) -> Result<Choices> {
+        match action {
+            AudioAction::Devices { input } => {
+                return Ok(self
+                    .devices(input)?
+                    .into_iter()
+                    .map(|(name, data)| (name, data["uid"].as_str().unwrap().to_owned()))
+                    .collect());
+            }
+            AudioAction::Select { input: true, uid } => self.route(true, Some(&uid))?,
+            AudioAction::Select { input: false, uid } => {
+                let next = microphone::Speaker {
+                    uid,
+                    muted: self.speaker.muted,
+                };
+                self.route(false, next.playback())?;
+                self.speaker = next;
+            }
+            AudioAction::Mute { input: true, muted } => {
+                let op = if muted {
+                    self.api.mute
+                } else {
+                    self.api.unmute
+                };
+                let mut changed = false;
+                unsafe {
+                    check(op(self.handle, self.id, &mut changed))?;
+                }
+                if !changed {
+                    return Err(error(&crate::tr!("Call service unavailable")));
+                }
+            }
+            AudioAction::Mute {
+                input: false,
+                muted,
+            } => {
+                let next = microphone::Speaker {
+                    uid: self.speaker.uid.clone(),
+                    muted,
+                };
+                self.route(false, next.playback())?;
+                self.speaker = next;
+            }
+        }
+        Ok(Vec::new())
     }
     pub fn connect(&self, call: types::PhoneCall, microphone: &str) -> Result<String> {
         let mut strings = Vec::new();
@@ -319,32 +415,18 @@ impl Engine {
             }
             let fingerprint = CStr::from_ptr(emojis).to_string_lossy().into_owned();
             (self.api.string_free)(emojis);
-            // Playback targets the remote microphone track.
-            let capture = self.microphone(microphone)?;
-            for (mode, input) in [
-                (0, capture.as_c_str()),
-                (
-                    1,
-                    cr#"{"is_microphone":false,"index":0,"uid":"","automatic_restart":true}"#,
-                ),
-            ] {
-                let audio = Audio {
-                    source: 4,
-                    rate: 48000,
-                    channels: 1,
-                    input: input.as_ptr(),
-                    keep_open: false,
-                };
-                check((self.api.set_stream_sources)(
-                    self.handle,
-                    self.id,
-                    mode,
-                    Media {
-                        microphone: &audio,
-                        ..Default::default()
-                    },
-                ))?;
+            if microphone.is_empty() {
+                self.route(true, Some(""))?;
+            } else {
+                let device =
+                    microphone::resolve(microphone, self.devices(true)?).ok_or_else(|| {
+                        error(&crate::tr!(
+                            "Microphone unavailable or ambiguous. Choose another in settings."
+                        ))
+                    })?;
+                self.route(true, device["uid"].as_str())?;
             }
+            self.route(false, self.speaker.playback())?;
             check((self.api.connect_p2p)(
                 self.handle,
                 self.id,

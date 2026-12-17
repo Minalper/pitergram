@@ -1,0 +1,8 @@
+{
+  "font_family": "Open Sans",
+  "spacing_px": 14,
+  "transition_ms": 90,
+  "icons": "rounded",
+  "accent": "#4580C0",
+  "surface_tint": "#336699"
+}

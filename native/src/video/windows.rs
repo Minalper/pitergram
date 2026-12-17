@@ -61,12 +61,12 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
 }
 
 /// Private, expiring media must not become a temporary file.
-pub fn open_memory(bytes: &[u8], options: Options) -> Result<Box<dyn Player>, String> {
+pub fn open_memory(bytes: Vec<u8>, options: Options) -> Result<Box<dyn Player>, String> {
     use windows::core::Interface;
     use windows::Win32::Media::MediaFoundation::{IMFMediaEngineEx, MFCreateMFByteStreamOnStream};
     use windows::Win32::UI::Shell::SHCreateMemStream;
     open_source(options, |engine| unsafe {
-        let stream = SHCreateMemStream(Some(bytes)).ok_or("no memory stream")?;
+        let stream = SHCreateMemStream(Some(&bytes)).ok_or("no memory stream")?;
         let source = MFCreateMFByteStreamOnStream(&stream).map_err(|e| e.message())?;
         let ex: IMFMediaEngineEx = engine.cast().map_err(|e| e.message())?;
         ex.SetSourceFromByteStream(&source, &BSTR::from("story.mp4")).map_err(|e| e.message())

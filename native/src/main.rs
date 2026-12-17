@@ -12,47 +12,55 @@
 mod accounts;
 mod audio;
 mod autostart;
+mod bot_commands;
 mod buttons;
 #[cfg(windows)]
 mod call_panel;
 mod contacts;
 mod context_menu;
-mod bot_commands;
+mod downloads;
 mod drafts;
+mod invite_bot;
+mod network_audit;
+#[cfg(feature = "plugins")]
+mod plugins;
+mod polls;
+
+mod countries;
 mod files;
 mod folders;
-mod countries;
 mod format;
 mod i18n;
+#[cfg(test)]
+mod layout_shot;
 mod links;
 mod menus;
 mod messages;
-mod picker;
-mod pictures;
-mod pinned;
-mod replies;
 mod notify;
 mod passcode;
 mod phone;
+mod picker;
+mod pictures;
+mod pinned;
 mod profile;
 mod proxy;
 mod reactions;
+#[cfg(any(windows, target_os = "macos"))]
+mod recording;
+mod replies;
 mod scheduled;
 mod search;
 mod select;
-#[cfg(any(windows, target_os = "macos"))]
-mod recording;
 mod sending;
 mod settings;
 mod signin;
 mod single;
-mod stories;
 mod space;
+mod stories;
+mod theme_pack;
 mod tray;
 mod typing;
 mod update;
-#[cfg(test)]
-mod layout_shot;
 mod video;
 
 use std::cell::RefCell;
@@ -66,8 +74,8 @@ use oxigram_core::chats;
 use oxigram_core::error::UiError;
 use oxigram_core::store::chats::{DialogRow, MessageRow, ReplyKeyboard};
 use oxigram_core::tg::{Telegram, UiState};
-use oxigram_core::{tr, trn};
 use oxigram_core::updates::{EventSink, UiEvent};
+use oxigram_core::{tr, trn};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -287,7 +295,8 @@ fn main() {
     // A portable copy keeps everything next to its executable; OXIGRAM_HOME
     // does the same for tests and measurements that never touch the real
     // account. Otherwise the usual per-user folders are used.
-    let home = portable_home().or_else(|| std::env::var_os("OXIGRAM_HOME").map(std::path::PathBuf::from));
+    let home =
+        portable_home().or_else(|| std::env::var_os("OXIGRAM_HOME").map(std::path::PathBuf::from));
     let dirs = match home {
         Some(home) => (Some(home.clone()), Some(home.clone()), Some(home)),
         None => (dirs::config_dir(), dirs::data_dir(), dirs::cache_dir()),
@@ -344,7 +353,7 @@ fn main() {
             members: std::cell::Cell::new(None),
             ui: ui.as_weak(),
             dialogs: Vec::new(),
-        local_pins: Vec::new(),
+            local_pins: Vec::new(),
             shown: Vec::new(),
             dialog_model,
             filter: String::new(),
@@ -401,43 +410,63 @@ fn main() {
         let mut window_start = last;
         let mut worst = Duration::ZERO;
         let mut hitches = 0u32;
-        stall_timer.start(slint::TimerMode::Repeated, Duration::from_millis(1), move || {
-            let now = std::time::Instant::now();
-            let gap = now - last;
-            last = now;
-            worst = worst.max(gap);
-            if gap > Duration::from_millis(25) {
-                hitches += 1;
-            }
-            if now - window_start >= Duration::from_secs(1) {
-                eprintln!("stall: worst {} ms, hitches>25ms {hitches}", worst.as_millis());
-                window_start = now;
-                worst = Duration::ZERO;
-                hitches = 0;
-            }
-        });
+        stall_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(1),
+            move || {
+                let now = std::time::Instant::now();
+                let gap = now - last;
+                last = now;
+                worst = worst.max(gap);
+                if gap > Duration::from_millis(25) {
+                    hitches += 1;
+                }
+                if now - window_start >= Duration::from_secs(1) {
+                    eprintln!(
+                        "stall: worst {} ms, hitches>25ms {hitches}",
+                        worst.as_millis()
+                    );
+                    window_start = now;
+                    worst = Duration::ZERO;
+                    hitches = 0;
+                }
+            },
+        );
     }
     ui.set_account_slot(slot);
     ui.on_switch_account(move |next| {
         let Some(window) = crate::ui() else { return };
-        if next == slot || window.get_space_open() || !window.get_accounts_open() || (window.get_busy() && window.get_stage() != "loading") {
+        if next == slot
+            || window.get_space_open()
+            || !window.get_accounts_open()
+            || (window.get_busy() && window.get_stage() != "loading")
+        {
             return;
         }
-        if window.get_sending_active() || window.get_note_sending() || !window.get_note_state().is_empty()
-            || files::downloading() || messages::sending_text()
-            || !window.get_voice_id().is_empty() || window.get_update_busy() || window.get_passcode_busy()
+        if window.get_sending_active()
+            || window.get_note_sending()
+            || !window.get_note_state().is_empty()
+            || files::downloading()
+            || messages::sending_text()
+            || !window.get_voice_id().is_empty()
+            || window.get_update_busy()
+            || window.get_passcode_busy()
         {
             menus::toast(tr!("Finish calls and transfers before switching accounts."));
             return;
         }
         if window.get_bar_mode() == "edit" || !drafts::prepare_switch() {
-            menus::toast(tr!("Save or clear unsaved drafts and edits before switching."));
+            menus::toast(tr!(
+                "Save or clear unsaved drafts and edits before switching."
+            ));
             return;
         }
         let restart = || -> std::io::Result<()> {
             paths(next)?;
             // The child waits on the shared lock. Never forward autostart or user arguments.
-            let mut child = std::process::Command::new(std::env::current_exe()?).arg(ACCOUNT_RESTART).spawn()?;
+            let mut child = std::process::Command::new(std::env::current_exe()?)
+                .arg(ACCOUNT_RESTART)
+                .spawn()?;
             if let Err(err) = accounts::select(&root, next) {
                 if child.kill().is_ok() {
                     let _ = child.wait();
@@ -461,6 +490,14 @@ fn main() {
     update::wire(&ui);
     passcode::wire(&ui);
     space::wire(&ui);
+    invite_bot::wire(&ui);
+    polls::wire(&ui);
+    network_audit::wire(&ui);
+    #[cfg(windows)]
+    call_panel::wire(&ui);
+    #[cfg(feature = "plugins")]
+    plugins::wire(&ui);
+    theme_pack::wire(&ui);
     phone::wire(&ui);
     signin::wire(&ui);
     messages::wire(&ui);
@@ -477,15 +514,19 @@ fn main() {
     ui.on_open_discussion(open_discussion);
     let weak = ui.as_weak();
     ui.on_latin_shortcut(move |text| {
-        let Some(latin) = latin_shortcut(&text) else { return false };
+        let Some(latin) = latin_shortcut(&text) else {
+            return false;
+        };
         let weak = weak.clone();
         // After this key event is done, so the field gets it as a fresh one
         // (Ctrl is still held, so it arrives as Ctrl+letter).
         slint::Timer::single_shot(Duration::ZERO, move || {
             let Some(ui) = weak.upgrade() else { return };
             let text = SharedString::from(latin);
-            ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
-            ui.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
         });
         true
     });
@@ -496,7 +537,9 @@ fn main() {
                 return None;
             }
             let len = app.shown.len();
-            let at = app.chat.and_then(|peer| app.shown.iter().position(|p| *p == peer));
+            let at = app
+                .chat
+                .and_then(|peer| app.shown.iter().position(|p| *p == peer));
             let index = match at {
                 None => 0,
                 Some(i) if forward => (i + 1) % len,
@@ -559,9 +602,17 @@ fn main() {
         let Some(ui) = weak.upgrade() else { return };
         if let Some(info) = oxigram_core::mem::usage() {
             let unread: i32 = with_app(|app| app.unread_total()).unwrap_or(0);
-            let count = if unread > 0 { format!(" ({unread})") } else { String::new() };
+            let count = if unread > 0 {
+                format!(" ({unread})")
+            } else {
+                String::new()
+            };
             ui.set_window_title(
-                format!("Pitergram{count} — {}", tr!("{} MB of RAM", info.bytes / (1024 * 1024))).into(),
+                format!(
+                    "Pitergram{count} — {}",
+                    tr!("{} MB of RAM", info.bytes / (1024 * 1024))
+                )
+                .into(),
             );
         }
         if ui.get_stage() == "ready" {
@@ -572,7 +623,8 @@ fn main() {
                 let elapsed = app.last_sync.elapsed();
                 if !app.dialogs_loading
                     && app.online
-                    && ((regained && elapsed >= Duration::from_secs(60)) || elapsed >= Duration::from_secs(600))
+                    && ((regained && elapsed >= Duration::from_secs(60))
+                        || elapsed >= Duration::from_secs(600))
                 {
                     app.last_sync = std::time::Instant::now();
                     true
@@ -624,7 +676,10 @@ pub(crate) fn relabel() {
 }
 
 fn clear_account_modals(ui: &AppWindow) {
+    files::clear(ui);
     space::clear(ui);
+    invite_bot::clear(ui);
+    polls::clear(ui);
     scheduled::clear(ui);
     proxy::clear(ui);
     ui.set_accounts_open(false);
@@ -808,7 +863,9 @@ fn show_state(result: Result<UiState, UiError>) {
         signin::left_qr();
     }
     if ui.get_stage() != stage {
-        if stage != "ready" { space::clear(&ui); }
+        if stage != "ready" {
+            space::clear(&ui);
+        }
         ui.set_accounts_open(false);
     }
     ui.set_stage(stage.into());
@@ -823,14 +880,24 @@ fn wire_main(ui: &AppWindow) {
         ui.on_voice_dial(|| {
             if let Some(user) = with_app(|app| app.chat).flatten() {
                 run(oxigram_core::calls::dial(tg(), user), |result| {
-                    if let Err(e) = result { menus::toast(format::error(&e)); }
+                    if let Err(e) = result {
+                        menus::toast(format::error(&e));
+                    }
                 });
             }
         });
         ui.on_voice_action(|id, answer| {
             if let Ok(id) = id.parse::<i64>() {
-                let sent = if answer { tg().ui.answer_call(id) } else { tg().ui.end_call(id) };
-                if sent { call_panel::ring(false); } else { menus::toast(tr!("Call service unavailable")); }
+                let sent = if answer {
+                    tg().ui.answer_call(id)
+                } else {
+                    tg().ui.end_call(id)
+                };
+                if sent {
+                    call_panel::ring(false);
+                } else {
+                    menus::toast(tr!("Call service unavailable"));
+                }
             }
         });
     }
@@ -900,37 +967,48 @@ fn wire_main(ui: &AppWindow) {
 
 /// Shows the cached list at once, then the first page from Telegram.
 fn load_dialogs() {
-    let Some((epoch, owner)) = with_app(|app| (app.dialogs_epoch, app.me_id)) else { return };
-    run(async move {
-        let pins = oxigram_core::actions::local_pins(tg(), owner).await;
-        (pins, chats::cached_dialogs(tg()).await)
-    }, move |(pins, cached)| {
-        if with_app(|app| (app.dialogs_epoch, app.me_id)) != Some((epoch, owner)) {
-            return;
-        }
-        if pins.is_err() {
-            menus::toast(tr!("Could not load local pins"));
-        }
-        with_app(|app| {
-            if let Ok(ids) = pins {
-                app.local_pins = ids;
+    let Some((epoch, owner)) = with_app(|app| (app.dialogs_epoch, app.me_id)) else {
+        return;
+    };
+    run(
+        async move {
+            let pins = oxigram_core::actions::local_pins(tg(), owner).await;
+            (pins, chats::cached_dialogs(tg()).await)
+        },
+        move |(pins, cached)| {
+            if with_app(|app| (app.dialogs_epoch, app.me_id)) != Some((epoch, owner)) {
+                return;
             }
-            if let Ok(rows) = cached {
-                app.dialogs = rows;
-                app.sort_dialogs();
-                app.refresh_dialogs();
+            if pins.is_err() {
+                menus::toast(tr!("Could not load local pins"));
             }
-            app.dialogs_loading = true;
-        });
-        run(async { chats::load_dialogs(tg(), true).await }, move |page| {
-            merge_first_dialog_page(epoch, page);
-            prefetch_top();
-            more_dialogs();
-        });
-    });
+            with_app(|app| {
+                if let Ok(ids) = pins {
+                    app.local_pins = ids;
+                }
+                if let Ok(rows) = cached {
+                    app.dialogs = rows;
+                    app.sort_dialogs();
+                    app.refresh_dialogs();
+                }
+                app.dialogs_loading = true;
+            });
+            run(
+                async { chats::load_dialogs(tg(), true).await },
+                move |page| {
+                    merge_first_dialog_page(epoch, page);
+                    prefetch_top();
+                    more_dialogs();
+                },
+            );
+        },
+    );
 }
 
-fn merge_first_dialog_page(epoch: u64, page: Result<chats::DialogPage, oxigram_core::error::UiError>) {
+fn merge_first_dialog_page(
+    epoch: u64,
+    page: Result<chats::DialogPage, oxigram_core::error::UiError>,
+) {
     with_app(|app| {
         if app.dialogs_epoch != epoch {
             return;
@@ -972,25 +1050,32 @@ fn sync_after_idle() {
     .flatten() else {
         return;
     };
-    run(async { chats::load_dialogs(tg(), true).await }, move |page| {
-        merge_first_dialog_page(epoch, page);
-    });
+    run(
+        async { chats::load_dialogs(tg(), true).await },
+        move |page| {
+            merge_first_dialog_page(epoch, page);
+        },
+    );
     if let Some((peer, generation)) = open_chat {
-        run(async move { chats::history(tg(), peer, None, HISTORY_PAGE).await }, move |fresh| {
-            let Ok(mut rows) = fresh else { return };
-            with_app(|app| {
-                if app.chat != Some(peer) || app.generation != generation || app.search.detached {
-                    return;
-                }
-                rows.reverse();
-                let last_id = app.messages.last().map(|m| m.id).unwrap_or(0);
-                for row in rows {
-                    if row.id > last_id {
-                        app.add_message(row);
+        run(
+            async move { chats::history(tg(), peer, None, HISTORY_PAGE).await },
+            move |fresh| {
+                let Ok(mut rows) = fresh else { return };
+                with_app(|app| {
+                    if app.chat != Some(peer) || app.generation != generation || app.search.detached
+                    {
+                        return;
                     }
-                }
-            });
-        });
+                    rows.reverse();
+                    let last_id = app.messages.last().map(|m| m.id).unwrap_or(0);
+                    for row in rows {
+                        if row.id > last_id {
+                            app.add_message(row);
+                        }
+                    }
+                });
+            },
+        );
     }
 }
 
@@ -1031,31 +1116,34 @@ fn more_dialogs() {
         return;
     }
     let epoch = with_app(|app| app.dialogs_epoch).unwrap_or(0);
-    run(async { chats::load_dialogs(tg(), false).await }, move |page| {
-        with_app(|app| {
-            // A page for the account before a sign-out: dropped.
-            if app.dialogs_epoch != epoch {
-                return;
-            }
-            app.dialogs_loading = false;
-            let Ok(page) = page else { return };
-            app.dialogs_done = page.done;
-            for row in page.dialogs {
-                match app.dialogs.iter_mut().find(|d| d.id == row.id) {
-                    Some(existing) => *existing = row,
-                    None => app.dialogs.push(row),
+    run(
+        async { chats::load_dialogs(tg(), false).await },
+        move |page| {
+            with_app(|app| {
+                // A page for the account before a sign-out: dropped.
+                if app.dialogs_epoch != epoch {
+                    return;
                 }
+                app.dialogs_loading = false;
+                let Ok(page) = page else { return };
+                app.dialogs_done = page.done;
+                for row in page.dialogs {
+                    match app.dialogs.iter_mut().find(|d| d.id == row.id) {
+                        Some(existing) => *existing = row,
+                        None => app.dialogs.push(row),
+                    }
+                }
+                app.sort_dialogs();
+                app.refresh_dialogs();
+            });
+            // The whole list (archive included) is small: keep paging in the
+            // background so counts and search see every chat, not only the first page.
+            let more = with_app(|app| !app.dialogs_done && app.dialogs.len() < MAX_DIALOGS);
+            if more == Some(true) {
+                slint::Timer::single_shot(Duration::from_millis(300), more_dialogs);
             }
-            app.sort_dialogs();
-            app.refresh_dialogs();
-        });
-        // The whole list (archive included) is small: keep paging in the
-        // background so counts and search see every chat, not only the first page.
-        let more = with_app(|app| !app.dialogs_done && app.dialogs.len() < MAX_DIALOGS);
-        if more == Some(true) {
-            slint::Timer::single_shot(Duration::from_millis(300), more_dialogs);
-        }
-    });
+        },
+    );
 }
 
 /// Fetches a chat photo (from the disk cache when it is there) and shrinks it
@@ -1063,7 +1151,10 @@ fn more_dialogs() {
 fn request_avatar(peer: i64) {
     let Some(Some((photo_id, px))) = with_app(|app| {
         // "Фото на аватарках" off: nothing is fetched at all.
-        if !app.settings.avatars || app.avatars.contains_key(&peer) || app.avatar_pending.contains(&peer) {
+        if !app.settings.avatars
+            || app.avatars.contains_key(&peer)
+            || app.avatar_pending.contains(&peer)
+        {
             return None;
         }
         let dialog = app.dialog(peer)?;
@@ -1072,7 +1163,10 @@ fn request_avatar(peer: i64) {
         }
         let photo_id = dialog.photo_id.clone()?;
         app.avatar_pending.insert(peer);
-        let scale = app.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor());
+        let scale = app
+            .ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor());
         Some((photo_id, (AVATAR_PX * scale).ceil() as u32))
     }) else {
         return;
@@ -1093,7 +1187,10 @@ fn request_sender_avatar(msg_id: i32) {
         }
         let photo_id = m.sender_photo.clone()?;
         app.avatar_pending.insert(sender_id);
-        let scale = app.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor());
+        let scale = app
+            .ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor());
         Some((sender_id, photo_id, (AVATAR_PX * scale).ceil() as u32))
     }) else {
         return;
@@ -1158,11 +1255,15 @@ fn open_chat(peer: i64) {
 /// "12 comments" under a channel post: opens the post's comment thread
 /// via `messages.getReplies` instead of dumping into the whole discussion group.
 fn open_discussion(message_id: i32) {
-    let Some(Some(peer)) = with_app(|app| app.chat) else { return };
+    let Some(Some(peer)) = with_app(|app| app.chat) else {
+        return;
+    };
     run(
         async move { oxigram_core::chats::discussion(tg(), peer, message_id).await },
         move |result| match result {
-            Ok((discussion_peer, thread_id)) => open_thread(peer, message_id, discussion_peer, thread_id),
+            Ok((discussion_peer, thread_id)) => {
+                open_thread(peer, message_id, discussion_peer, thread_id)
+            }
             Err(err) => menus::toast(format::error(&err)),
         },
     );
@@ -1293,7 +1394,9 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
         if record_history {
             app.nav_history.visit(peer, target);
         }
-        if app.chat != Some(peer) && let Some(ui) = app.ui.upgrade() {
+        if app.chat != Some(peer)
+            && let Some(ui) = app.ui.upgrade()
+        {
             ui.invoke_chat_transition();
         }
         let unread_after = if target.is_none() {
@@ -1330,7 +1433,9 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             ui.set_chat_initial(format::initial(&title).into());
             ui.set_chat_title(title.into());
             ui.set_chat_saved(saved);
-            ui.set_voice_available(cfg!(windows) && peer > 0 && peer != app.me_id && app.chat_kind() == "user");
+            ui.set_voice_available(
+                cfg!(windows) && peer > 0 && peer != app.me_id && app.chat_kind() == "user",
+            );
             ui.set_chat_color(format::avatar_color(peer));
             app.show_chat_photo(&ui);
             app.show_subtitle(&ui, None);
@@ -1368,16 +1473,19 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
     // Member counts for groups and channels come with the full profile.
     let kind = with_app(|app| app.dialog(peer).map(|d| d.kind.clone())).flatten();
     if matches!(kind.as_deref(), Some("group" | "channel")) {
-        run(async move { chats::peer_info(tg(), peer).await }, move |info| {
-            with_app(|app| {
-                if app.generation != generation {
-                    return;
-                }
-                if let (Ok(info), Some(ui)) = (info, app.ui.upgrade()) {
-                    app.show_subtitle(&ui, Some((info.members, info.online)));
-                }
-            });
-        });
+        run(
+            async move { chats::peer_info(tg(), peer).await },
+            move |info| {
+                with_app(|app| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    if let (Ok(info), Some(ui)) = (info, app.ui.upgrade()) {
+                        app.show_subtitle(&ui, Some((info.members, info.online)));
+                    }
+                });
+            },
+        );
     }
 
     // Jumping to a found message shows the history around it; the chat is
@@ -1436,19 +1544,36 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
     }
 }
 
+#[test]
+fn hidden_chat_does_not_read_messages() {
+    assert!(!reading_chat(Some(4), 4, true));
+    assert!(!reading_chat(Some(4), 5, false));
+    assert!(reading_chat(Some(4), 4, false));
+}
+
+fn reading_chat(selected: Option<i64>, peer: i64, obscured: bool) -> bool {
+    !obscured && selected == Some(peer)
+}
+
 fn mark_read(peer: i64) {
-    run(async move { chats::mark_read(tg(), peer).await }, move |done| {
-        if done.is_ok() {
-            with_app(|app| {
-                if let Some(dialog) = app.dialogs.iter_mut().find(|d| d.id == peer) {
-                    dialog.unread = 0;
-                    dialog.mentioned = false;
-                    dialog.read_inbox = dialog.last_id;
-                }
-                app.refresh_dialogs();
-            });
-        }
-    });
+    if notify::streaming() {
+        return;
+    }
+    run(
+        async move { chats::mark_read(tg(), peer).await },
+        move |done| {
+            if done.is_ok() {
+                with_app(|app| {
+                    if let Some(dialog) = app.dialogs.iter_mut().find(|d| d.id == peer) {
+                        dialog.unread = 0;
+                        dialog.mentioned = false;
+                        dialog.read_inbox = dialog.last_id;
+                    }
+                    app.refresh_dialogs();
+                });
+            }
+        },
+    );
 }
 
 fn load_older() {
@@ -1469,7 +1594,9 @@ fn load_older() {
     run(
         async move {
             match thread {
-                Some(thread_id) => chats::replies(tg(), peer, thread_id, Some(before), HISTORY_PAGE).await,
+                Some(thread_id) => {
+                    chats::replies(tg(), peer, thread_id, Some(before), HISTORY_PAGE).await
+                }
                 None => chats::history(tg(), peer, Some(before), HISTORY_PAGE).await,
             }
         },
@@ -1512,7 +1639,13 @@ fn pin_order(pins: &[i64], id: i64, server: bool, date: i64) -> (u8, usize, i64)
 #[test]
 fn local_order_survives_server_refresh() {
     let pins = vec![-2, 4];
-    let mut rows = [(1, false, 10), (4, false, 8), (3, true, 9), (-2, false, 2), (5, false, 15)];
+    let mut rows = [
+        (1, false, 10),
+        (4, false, 8),
+        (3, true, 9),
+        (-2, false, 2),
+        (5, false, 15),
+    ];
     for _ in 0..2 {
         rows.sort_by_key(|&(id, server, date)| pin_order(&pins, id, server, date));
         assert_eq!(rows.map(|r| r.0), [3, -2, 4, 5, 1]);
@@ -1522,17 +1655,26 @@ fn local_order_survives_server_refresh() {
 
 impl App {
     fn dialog(&self, peer: i64) -> Option<&DialogRow> {
-        self.dialogs.iter().find(|d| d.id == peer).or_else(|| self.search.stranger(peer))
+        self.dialogs
+            .iter()
+            .find(|d| d.id == peer)
+            .or_else(|| self.search.stranger(peer))
     }
 
     /// The header line under the chat title: presence for people, member
     /// counts for groups and channels once the profile has arrived.
     fn show_subtitle(&self, ui: &AppWindow, members: Option<(Option<i32>, Option<i32>)>) {
-        let Some(dialog) = self.chat.and_then(|peer| self.dialog(peer)) else { return };
+        let Some(dialog) = self.chat.and_then(|peer| self.dialog(peer)) else {
+            return;
+        };
         if let Some(m) = members {
             self.members.set(Some((dialog.id, m)));
         }
-        let members = members.or(self.members.get().filter(|(p, _)| *p == dialog.id).map(|(_, m)| m));
+        let members = members.or(self
+            .members
+            .get()
+            .filter(|(p, _)| *p == dialog.id)
+            .map(|(_, m)| m));
         if let Some(line) = self.typing_line(dialog) {
             ui.set_chat_subtitle(line.into());
             ui.set_chat_subtitle_accent(true);
@@ -1567,7 +1709,11 @@ impl App {
     /// "печатает…" for a dialog, naming the person in groups.
     fn typing_line(&self, dialog: &DialogRow) -> Option<String> {
         self.typing.line(dialog.id, dialog.kind == "user", |user| {
-            self.messages.iter().rev().find(|m| m.sender_id == Some(user)).map(|m| m.sender_name.clone())
+            self.messages
+                .iter()
+                .rev()
+                .find(|m| m.sender_id == Some(user))
+                .map(|m| m.sender_name.clone())
         })
     }
 
@@ -1671,7 +1817,11 @@ impl App {
         let photo = self.avatars.get(&d.id);
         let typing = self.typing_line(d);
         // An unsent draft shows in every chat but the open one.
-        let draft = if self.chat == Some(d.id) || typing.is_some() { None } else { drafts::preview(d.id) };
+        let draft = if self.chat == Some(d.id) || typing.is_some() {
+            None
+        } else {
+            drafts::preview(d.id)
+        };
         DialogItem {
             initial: format::initial(&title).into(),
             title: title.into(),
@@ -1685,7 +1835,11 @@ impl App {
                 .into(),
             typing: typing.is_some(),
             draft: draft.is_some(),
-            you: typing.is_none() && draft.is_none() && d.last_outgoing && d.kind != "saved" && d.kind != "user",
+            you: typing.is_none()
+                && draft.is_none()
+                && d.last_outgoing
+                && d.kind != "saved"
+                && d.kind != "user",
             time: format::list_date(d.last_date).into(),
             unread: d.unread,
             muted: d.muted,
@@ -1705,13 +1859,19 @@ impl App {
         // A found public chat the user is not in: read it, or join it.
         let join = match (self.chat, dialog) {
             (Some(peer), Some(d)) if self.search.joinable(peer) => {
-                if d.kind == "channel" { tr!("Subscribe") } else { tr!("Join") }
+                if d.kind == "channel" {
+                    tr!("Subscribe")
+                } else {
+                    tr!("Join")
+                }
             }
             _ => String::new(),
         };
         ui.set_chat_join(join.as_str().into());
         ui.set_chat_can_post(join.is_empty() && dialog.is_none_or(|d| d.can_post));
-        ui.set_commands_allowed(dialog.is_some_and(|d| d.kind == "group" || (d.kind == "user" && d.bot)));
+        ui.set_commands_allowed(
+            dialog.is_some_and(|d| d.kind == "group" || (d.kind == "user" && d.bot)),
+        );
         ui.set_chat_muted(dialog.is_some_and(|d| d.muted));
     }
 
@@ -1739,7 +1899,9 @@ impl App {
                 (true, true) => d.archived,
                 (true, false) => folders::keep(d),
             })
-            .filter(|d| needle.is_empty() || format::dialog_title(d).to_lowercase().contains(needle))
+            .filter(|d| {
+                needle.is_empty() || format::dialog_title(d).to_lowercase().contains(needle)
+            })
             // Search shows the first 30 chats, as the WebView build does.
             .take(if needle.is_empty() { usize::MAX } else { 30 })
             .collect();
@@ -1801,7 +1963,11 @@ impl App {
         // messages of the album keep empty rows.
         let album = self.album(index);
         if album.start != index {
-            return MessageItem { id: self.messages[index].id, hidden: true, ..Default::default() };
+            return MessageItem {
+                id: self.messages[index].id,
+                hidden: true,
+                ..Default::default()
+            };
         }
         let parts: Vec<&MessageRow> = self.messages[album.clone()].iter().collect();
         let wide = self.chat_kind() == "channel";
@@ -1821,7 +1987,9 @@ impl App {
             0
         };
         let revealed = parts.iter().any(|p| self.revealed_spoilers.contains(&p.id));
-        let has_spoiler = parts.iter().any(|p| p.entities.iter().any(|e| e.kind == "spoiler"));
+        let has_spoiler = parts
+            .iter()
+            .any(|p| p.entities.iter().any(|e| e.kind == "spoiler"));
         // The caption of an album may sit on any of its messages.
         let text = parts
             .iter()
@@ -1844,7 +2012,11 @@ impl App {
         // What Pitergram cannot draw (paid posts, stories, giveaways…): say so,
         // and offer the post in Telegram instead of an empty bubble.
         let foreign = format::is_foreign(&m.kind);
-        let media_link = if foreign { format::post_link(m.peer_id, m.id).unwrap_or_default() } else { String::new() };
+        let media_link = if foreign {
+            format::post_link(m.peer_id, m.id).unwrap_or_default()
+        } else {
+            String::new()
+        };
         let label = if !foreign {
             label
         } else if media_link.is_empty() {
@@ -1855,24 +2027,34 @@ impl App {
         let reaction_rows = self.reaction_rows(&parts);
         // Links only for a single message's text (an album caption keeps plain text).
         let rich = if parts.len() == 1 && (!has_spoiler || revealed) {
-            links::markdown(&text, &m.entities).and_then(|md| slint::StyledText::from_markdown(&md).ok())
+            links::markdown(&text, &m.entities)
+                .and_then(|md| slint::StyledText::from_markdown(&md).ok())
         } else {
             None
         };
-        let file_items: Vec<FileItem> = parts.iter().filter(|p| files::is_file(p)).map(|p| files::item(p)).collect();
+        let file_items: Vec<FileItem> = parts
+            .iter()
+            .filter(|p| files::is_file(p))
+            .map(|p| files::item(p))
+            .collect();
         let track = audio::item(m);
         let has_reactions = parts.iter().any(|p| !p.reactions.is_empty());
         let quote = replies::quote(self, m);
         let flat = self.settings.flat;
         let sender_slot = (flat || (group && !m.outgoing)) && !service;
         let show_sender_avatar = sender_slot && if flat { !joined } else { tail };
-        let sender_id = m.sender_id.unwrap_or(if m.outgoing { self.me_id } else { m.peer_id });
+        let sender_id = m
+            .sender_id
+            .unwrap_or(if m.outgoing { self.me_id } else { m.peer_id });
         let fallback;
-        let sender_name = if flat && !joined && !service && (m.outgoing || m.sender_name.is_empty()) {
+        let sender_name = if flat && !joined && !service && (m.outgoing || m.sender_name.is_empty())
+        {
             fallback = if m.outgoing {
                 tr!("You")
             } else {
-                self.dialog(m.peer_id).map(format::dialog_title).unwrap_or_default()
+                self.dialog(m.peer_id)
+                    .map(format::dialog_title)
+                    .unwrap_or_default()
             };
             &fallback
         } else {
@@ -1884,15 +2066,21 @@ impl App {
             None
         };
         // Reactions go under the picture, with the time below them.
-        let media_only = media.is_some() && text.is_empty() && label.is_empty() && file_items.is_empty() && !has_reactions;
+        let media_only = media.is_some()
+            && text.is_empty()
+            && label.is_empty()
+            && file_items.is_empty()
+            && !has_reactions;
         MessageItem {
             id: m.id,
+            is_poll: m.kind == "poll",
             multiline: text.contains('\n'),
             text: text.into(),
             media: label.into(),
             media_link: media_link.into(),
             buttons: buttons::rows(m),
-            comments_text: comments_text(parts.iter().map(|p| p.comments).max().unwrap_or(0)).into(),
+            comments_text: comments_text(parts.iter().map(|p| p.comments).max().unwrap_or(0))
+                .into(),
             track: track.kind,
             track_title: track.title.into(),
             track_total: track.total.into(),
@@ -1902,9 +2090,16 @@ impl App {
             rich: rich.clone().unwrap_or_default(),
             linked: rich.is_some(),
             reply: quote.is_some(),
-            reply_who: quote.as_ref().map(|q| q.0.clone()).unwrap_or_default().into(),
+            reply_who: quote
+                .as_ref()
+                .map(|q| q.0.clone())
+                .unwrap_or_default()
+                .into(),
             reply_text: quote.map(|q| q.1).unwrap_or_default().into(),
-            cells: media.as_ref().map(|l| self.media_cells(l)).unwrap_or_default(),
+            cells: media
+                .as_ref()
+                .map(|l| self.media_cells(l))
+                .unwrap_or_default(),
             media_w: media.as_ref().map_or(0.0, |l| l.w),
             media_h: media.as_ref().map_or(0.0, |l| l.h),
             media_only,
@@ -1936,7 +2131,11 @@ impl App {
             has_spoiler,
             spoiler_revealed: revealed,
             service,
-            day: if new_day { format::day(m.date).into() } else { SharedString::new() },
+            day: if new_day {
+                format::day(m.date).into()
+            } else {
+                SharedString::new()
+            },
             edited: m.edited,
             joined,
             tail,
@@ -1981,7 +2180,10 @@ impl App {
     /// Older messages, newest first, go above what is shown.
     fn prepend(&mut self, rows: Vec<MessageRow>) {
         let known: HashSet<i32> = self.messages.iter().map(|m| m.id).collect();
-        let mut older: Vec<MessageRow> = rows.into_iter().filter(|m| !known.contains(&m.id)).collect();
+        let mut older: Vec<MessageRow> = rows
+            .into_iter()
+            .filter(|m| !known.contains(&m.id))
+            .collect();
         if older.is_empty() {
             return;
         }
@@ -2017,15 +2219,24 @@ impl App {
         // an album that is being followed keep the view at the bottom (an
         // album arrives one message at a time and its bubble grows).
         let same_album = row.grouped_id.is_some()
-            && self.messages.last().is_some_and(|last| last.grouped_id == row.grouped_id);
+            && self
+                .messages
+                .last()
+                .is_some_and(|last| last.grouped_id == row.grouped_id);
         let stick = self.ui.upgrade().is_some_and(|ui| ui.get_stick_bottom())
-            || row.outgoing || (same_album && !self.settings.horizontal);
-        if !row.outgoing && !same_album && let Some(ui) = self.ui.upgrade() {
+            || row.outgoing
+            || (same_album && !self.settings.horizontal);
+        if !row.outgoing
+            && !same_album
+            && let Some(ui) = self.ui.upgrade()
+        {
             ui.invoke_arrive(row.id);
         }
         let keyboard_changed = row.keyboard.is_some() || row.outgoing;
         self.messages.push(row);
-        if keyboard_changed { self.refresh_keyboard(); }
+        if keyboard_changed {
+            self.refresh_keyboard();
+        }
         let index = self.messages.len() - 1;
         self.message_model.push(self.item(index));
         // The previous bubble may no longer be the last of its run.
@@ -2055,7 +2266,10 @@ impl App {
         // A source, hide or single-use reply can be outside the loaded page.
         self.refresh_keyboard();
         self.selected.retain(|id| !ids.contains(id));
-        if removed && stick && let Some(ui) = self.ui.upgrade() {
+        if removed
+            && stick
+            && let Some(ui) = self.ui.upgrade()
+        {
             ui.invoke_scroll_to_bottom();
         }
     }
@@ -2067,9 +2281,18 @@ impl App {
         for event in events {
             match event {
                 #[cfg(windows)]
-                UiEvent::Voice { id, user, status, incoming, connected, failure } => {
+                UiEvent::Voice {
+                    id,
+                    user,
+                    status,
+                    incoming,
+                    connected,
+                    failure,
+                } => {
                     if let Some(ui) = self.ui.upgrade() {
-                        if incoming || ui.get_voice_incoming() { call_panel::ring(incoming); }
+                        if incoming || ui.get_voice_incoming() {
+                            call_panel::ring(incoming);
+                        }
                         ui.set_voice_incoming(incoming);
                         ui.set_voice_time(call_panel::update(id, connected));
                         ui.set_voice_name(SharedString::new());
@@ -2080,17 +2303,25 @@ impl App {
                                 let _ = slint::invoke_from_event_loop(move || menus::toast(status));
                             }
                         } else {
-                            let name = self.dialog(user).map(format::dialog_title)
-                                .filter(|s| !s.is_empty()).unwrap_or_else(|| user.to_string());
+                            let name = self
+                                .dialog(user)
+                                .map(format::dialog_title)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| user.to_string());
                             ui.set_voice_id(id.to_string().into());
                             ui.set_voice_name(name.into());
                             ui.set_voice_status(status.into());
                         }
                     }
                 }
-                UiEvent::Typing { peer_id, user_id, action } => {
+                UiEvent::Typing {
+                    peer_id,
+                    user_id,
+                    action,
+                } => {
                     if user_id != self.me_id {
-                        self.typing.update(peer_id, user_id, action, std::time::Instant::now());
+                        self.typing
+                            .update(peer_id, user_id, action, std::time::Instant::now());
                         if self.chat == Some(peer_id)
                             && let Some(ui) = self.ui.upgrade()
                         {
@@ -2098,7 +2329,11 @@ impl App {
                         }
                     }
                 }
-                UiEvent::Message { message, peer, mentioned } => {
+                UiEvent::Message {
+                    message,
+                    peer,
+                    mentioned,
+                } => {
                     space::changed(Some(message.peer_id));
                     self.last_sync = std::time::Instant::now();
                     if let Some(sender) = message.sender_id {
@@ -2109,7 +2344,12 @@ impl App {
                     {
                         self.show_subtitle(&ui, None);
                     }
-                    let open = self.chat == Some(message.peer_id);
+                    let open = reading_chat(
+                        self.chat,
+                        message.peer_id,
+                        notify::streaming()
+                            || self.ui.upgrade().is_none_or(|w| w.get_space_open() || w.get_stage() != "ready"),
+                    );
                     match self.dialogs.iter_mut().find(|d| d.id == message.peer_id) {
                         Some(dialog) => {
                             dialog.last_text = format::message_preview(&message);
@@ -2194,7 +2434,9 @@ impl App {
                 UiEvent::ReadInbox { peer_id, unread } => {
                     if let Some(dialog) = self.dialogs.iter_mut().find(|d| d.id == peer_id) {
                         dialog.unread = unread;
-                        if unread == 0 { dialog.mentioned = false; }
+                        if unread == 0 {
+                            dialog.mentioned = false;
+                        }
                     }
                 }
                 UiEvent::UnreadMark { peer_id, unread } => {
@@ -2206,7 +2448,11 @@ impl App {
                         }
                     }
                 }
-                UiEvent::Reactions { peer_id, id, reactions } => {
+                UiEvent::Reactions {
+                    peer_id,
+                    id,
+                    reactions,
+                } => {
                     if self.chat == Some(peer_id) {
                         self.set_reactions(id, reactions);
                     }

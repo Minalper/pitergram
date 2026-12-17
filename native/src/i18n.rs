@@ -283,8 +283,8 @@ msgstr "Длинный "
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
             for (marker, plural_marker) in [("@tr(\"", false), ("tr!(\"", false), ("trn!(\"", true)] {
                 for (at, _) in text.match_indices(marker) {
-                    // "trn!(" also contains "tr!(": skip it as a plain one.
-                    if marker == "tr!(\"" && text[..at].ends_with('t') {
+                    // A suffix of another macro (notably include_str!) is not a translation.
+                    if marker == "tr!(\"" && text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
                         continue;
                     }
                     let rest = &text[at + marker.len()..];

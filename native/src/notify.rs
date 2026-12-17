@@ -2,7 +2,8 @@
 //! is due (not for muted chats, not for the chat being looked at); this module
 //! only answers "is the user looking?" and shows the toast.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use oxigram_core::updates::Notifier;
 
@@ -25,7 +26,30 @@ pub fn is_focused() -> bool {
     FOCUSED.load(Ordering::Relaxed)
 }
 
+// Odd epochs are private. A queued avatar must not outlive a round trip through F8.
+static STREAM_EPOCH: AtomicUsize = AtomicUsize::new(0);
+static DELIVERY: Mutex<()> = Mutex::new(());
+
+pub fn streaming() -> bool {
+    STREAM_EPOCH.load(Ordering::SeqCst) & 1 != 0
+}
+
+pub fn toggle_streaming() {
+    let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
+    STREAM_EPOCH.fetch_add(1, Ordering::SeqCst);
+    #[cfg(windows)]
+    if streaming() { crate::call_panel::ring(false); }
+}
+
+fn can_present(epoch: usize) -> bool {
+    epoch & 1 == 0 && epoch == STREAM_EPOCH.load(Ordering::SeqCst) && !muted_by_user()
+}
+
 pub fn mute_all() -> bool {
+    streaming() || muted_by_user()
+}
+
+pub fn muted_by_user() -> bool {
     MUTE_ALL.load(Ordering::Relaxed)
 }
 
@@ -36,6 +60,18 @@ pub fn set_mute_all(on: bool) {
     if on { crate::call_panel::ring(false); }
 }
 
+#[test]
+fn streamer_invalidates_queued_notifications_without_changing_mute() {
+    let before = STREAM_EPOCH.load(Ordering::SeqCst);
+    let preference = muted_by_user();
+    toggle_streaming();
+    assert!(mute_all());
+    assert!(!can_present(before));
+    toggle_streaming();
+    assert!(!can_present(before));
+    assert_eq!(mute_all(), preference);
+}
+
 pub struct SystemNotifier;
 
 impl Notifier for SystemNotifier {
@@ -44,20 +80,21 @@ impl Notifier for SystemNotifier {
     }
 
     fn show(&self, title: String, body: String, avatar: Option<(i64, String)>) {
-        if mute_all() {
+        let epoch = STREAM_EPOCH.load(Ordering::SeqCst);
+        if !can_present(epoch) {
             return;
         }
         // With a passcode cached pictures are sealed; the system's
         // notification could not read them (and must not get a plain copy).
         let avatar = avatar.filter(|_| !crate::tg().passcode_on());
         let Some((peer, photo)) = avatar else {
-            present(&title, &body, None);
+            present(epoch, &title, &body, None);
             return;
         };
         // The avatar from the app's cache (downloaded in the small size only
         // when missing), waiting at most a moment before showing without it.
         let Some(runtime) = crate::RUNTIME.get() else {
-            present(&title, &body, None);
+            present(epoch, &title, &body, None);
             return;
         };
         runtime.spawn(async move {
@@ -67,7 +104,7 @@ impl Notifier for SystemNotifier {
                 _ => None,
             };
             // Showing a toast blocks briefly (COM / D-Bus): not on the runtime.
-            std::thread::spawn(move || present(&title, &body, path.as_deref()));
+            std::thread::spawn(move || present(epoch, &title, &body, path.as_deref()));
         });
     }
 }
@@ -76,7 +113,11 @@ impl Notifier for SystemNotifier {
 const AVATAR_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Shows the toast. Errors (no notification service) are not worth a crash.
-fn present(title: &str, body: &str, avatar: Option<&std::path::Path>) {
+fn present(epoch: usize, title: &str, body: &str, avatar: Option<&std::path::Path>) {
+    let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
+    if !can_present(epoch) {
+        return;
+    }
     #[cfg(windows)]
     {
         use tauri_winrt_notification::{IconCrop, Toast};

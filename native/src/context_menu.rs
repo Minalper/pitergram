@@ -61,6 +61,8 @@ impl crate::App {
         self.pending_reactions.clear();
         self.menu_target = None;
         if let Some(ui) = self.ui.upgrade() {
+            crate::polls::clear(&ui);
+            crate::invite_bot::clear(&ui);
             if ui.get_schedule_open() {
                 if ui.get_confirm_open() {
                     self.pending = None;

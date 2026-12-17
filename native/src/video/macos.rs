@@ -25,6 +25,9 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
 use super::{Frame, Options, Player};
 
+mod memory;
+pub use memory::open_memory;
+
 /// How close to the end counts as "the end", in seconds.
 const END_EPSILON: f64 = 0.05;
 
@@ -32,6 +35,8 @@ struct MacPlayer {
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
     output: Retained<AVPlayerItemVideoOutput>,
+    // AVAssetResourceLoader holds its delegate weakly.
+    _source: Option<Retained<memory::StorySource>>,
     looped: bool,
     max_width: u32,
     max_height: u32,
@@ -45,7 +50,16 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
         .to_str()
         .ok_or_else(|| "the file path is not valid UTF-8".to_owned())?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let item = unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) };
+    Ok(play_item(item, None, options, mtm))
+}
 
+fn play_item(
+    item: Retained<AVPlayerItem>,
+    source: Option<Retained<memory::StorySource>>,
+    options: Options,
+    mtm: MainThreadMarker,
+) -> Box<dyn Player> {
     unsafe {
         // Ask for BGRA, the format that needs no conversion pass on the GPU
         // side and is cheap to swizzle on the CPU.
@@ -58,7 +72,6 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
             Some(&attributes),
         );
 
-        let item = AVPlayerItem::playerItemWithURL(&url, mtm);
         item.addOutput(&output);
 
         let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
@@ -69,6 +82,7 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
             player,
             item,
             output,
+            _source: source,
             looped: options.looped,
             max_width: options.max_width,
             max_height: options.max_height,
@@ -77,7 +91,7 @@ pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
         if options.autoplay {
             this.play();
         }
-        Ok(Box::new(this))
+        Box::new(this)
     }
 }
 

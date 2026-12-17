@@ -1,11 +1,14 @@
-name: Pitergram Windows x64
+name: Pitergram Windows x64 + macOS Universal
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  macos:
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: write
   windows:
     runs-on: windows-latest
     permissions:
@@ -25,20 +28,20 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - run: cargo test --locked --no-default-features -p oxigram-core -p oxigram-native
-      - run: cargo build --release --locked --no-default-features -p oxigram-native
+      - run: cargo test --locked --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native
+      - run: cargo build --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-native
       - name: Package installer and portable ZIP
         run: |
           $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
           python packaging/windows.py target/release/oxigram-native.exe ntg.zip
-      - name: Verify Windows installer upgrade from 0.4.0
+      - name: Verify Windows installer upgrade from 0.5.0
         shell: pwsh
         run: |
-          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.4.0.exe'
-          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.4.0/pitergram-windows-x64-0.4.0-setup.exe' -OutFile $old
-          if ((Get-FileHash $old).Hash -ne '8846222aea8d6ff0a3be5afa11485ffb5e08a0f5ccd4496470e9696fb06b60bf') { throw 'Unexpected baseline installer' }
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.5.0.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.5.0/pitergram-windows-x64-0.5.0-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne '85b73e4a1298a9a760ef02f26f6db8403ecb07243180b63df163a51f1913395e') { throw 'Unexpected baseline installer' }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
           $exe = Join-Path $dir 'Pitergram.exe'
           $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
@@ -48,9 +51,34 @@ jobs:
           }
           if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'target/release/oxigram-native.exe').Hash) { throw 'Installed binary mismatch' }
           if ((Test-Path "$dir\portable") -or !(Test-Path "$dir\ntgcalls.dll")) { throw 'Invalid installation' }
-      - name: Publish Pitergram release
-        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: target/pitergram/*
+          if-no-files-found: error
+          retention-days: 5
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Verify both manifests and publish one release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" target/pitergram/* --target "$GITHUB_SHA" --title "Pitergram $TAG" --notes-file CHANGELOG.md
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          mkdir dist
+          for os in windows mac; do
+            (cd "artifacts/$os-dist" && sha256sum -c SHA256SUMS.txt)
+          done
+          cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
+          (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME" --notes-file CHANGELOG.md

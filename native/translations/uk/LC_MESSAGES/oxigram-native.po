@@ -2634,3 +2634,153 @@ msgstr "Локальні копії оновлено"
 
 msgid "Remove the second code and all local copies in Hidden potato first."
 msgstr "Спочатку видаліть другий код і локальні копії чатів у розділі «Прихована картопля»."
+
+msgid "Add @{} to {}?"
+msgstr "Додати @{} до «{}»?"
+
+msgid "Add bot"
+msgstr "Додати бота"
+
+msgid "Anonymous poll"
+msgstr "Анонімне опитування"
+
+msgid "Apply theme pack…"
+msgstr "Завантажити тему…"
+
+msgid "Bot added."
+msgstr "Бота додано."
+
+msgid "Cannot read theme pack. Choose a valid JSON file up to 4 KiB."
+msgstr "Помилка теми. Виберіть коректний JSON до 4 КіБ."
+
+msgid "Chat"
+msgstr "Чат"
+
+msgid "Correct answer"
+msgstr "Правильна відповідь"
+
+msgid "Could not add the bot to this group."
+msgstr "Не вдалося додати бота до групи."
+
+msgid "Ctrl+Shift+K exits while this window is active. Unsaved changes may be lost."
+msgstr "Ctrl+Shift+K закриє активне вікно та застосунок. Незбережені зміни можуть зникнути."
+
+msgid "Current TCP peers of this app, including local bridges. Proxies can hide destinations. No UDP, history, credentials or message content. Click Network audit to refresh."
+msgstr "Поточні TCP-з’єднання застосунку, включно з локальними. Проксі можуть приховувати адресу призначення. Без UDP, історії, паролів і вмісту повідомлень. Натисніть «Мережа» для оновлення."
+
+msgid "Done"
+msgstr "Готово"
+
+msgid "Downloads"
+msgstr "Завантаження"
+
+msgid "Exit immediately"
+msgstr "Негайний вихід"
+
+msgid "Failed"
+msgstr "Помилка"
+
+msgid "High"
+msgstr "Високий"
+
+msgid "Invalid file name"
+msgstr "Неправильне ім’я файлу"
+
+msgid "Low"
+msgstr "Низький"
+
+msgid "Multiple answers"
+msgstr "Кілька відповідей"
+
+msgid "Network audit"
+msgstr "Мережа"
+
+msgid "No bot found. Check the username."
+msgstr "Бота не знайдено. Перевірте ім’я користувача."
+
+msgid "No connected TCP peers"
+msgstr "Немає активних TCP-з’єднань"
+
+msgid "No downloads"
+msgstr "Немає завантажень"
+
+msgid "Open this media poll in Telegram to vote."
+msgstr "Щоб проголосувати в опитуванні з медіа, відкрийте його в Telegram."
+
+msgid "Open poll"
+msgstr "Відкрити опитування"
+
+msgid "Poll changed or unavailable. Refresh the poll."
+msgstr "Опитування змінилося або недоступне. Оновіть його."
+
+msgid "Poll closed"
+msgstr "Опитування завершено"
+
+msgid "Priority"
+msgstr "Пріоритет"
+
+msgid "Public votes"
+msgstr "Відкрите голосування"
+
+msgid "Queued"
+msgstr "У черзі"
+
+msgid "Quiz"
+msgstr "Вікторина"
+
+msgid "Remove"
+msgstr "Прибрати"
+
+msgid "Reset theme pack"
+msgstr "Скинути тему"
+
+msgid "Retry"
+msgstr "Повторити"
+
+msgid "Select text first"
+msgstr "Спершу виділіть текст"
+
+msgid "Audio device unavailable"
+msgstr "Аудіопристрій недоступний"
+
+msgid "Speaker"
+msgstr "Динамік"
+
+msgid "Speed limit"
+msgstr "Швидкість"
+
+msgid "Streamer mode"
+msgstr "Режим стримера"
+
+msgid "TCP snapshot unavailable"
+msgstr "Список TCP-з’єднань недоступний"
+
+msgid "This bot cannot join groups."
+msgstr "Цього бота не можна додавати до груп."
+
+msgid "This bot is already in the group."
+msgstr "Бот уже в групі."
+
+msgid "This group has reached its limit."
+msgstr "У групі досягнуто ліміту учасників або ботів."
+
+msgid "Transform selected text"
+msgstr "Перетворити виділення"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Unlimited"
+msgstr "Без ліміту"
+
+msgid "Vote"
+msgstr "Голосувати"
+
+msgid "Voters: {}"
+msgstr "Проголосували: {}"
+
+msgid "WASM transform failed"
+msgstr "Помилка плагіна WASM"
+
+msgid "You cannot add members to this group."
+msgstr "У вас немає права додавати учасників до цієї групи."

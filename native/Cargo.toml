@@ -1,6 +1,6 @@
 [package]
 name = "oxigram-native"
-version = "0.5.0"
+version = "0.6.0"
 description = "Pitergram with a native window: no WebView"
 authors = ["Timon2306"]
 license = "MIT"
@@ -27,6 +27,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+wasmi = { version = "2.0.6", optional = true, default-features = false, features = ["std", "stable", "validate", "portable-dispatch"] }
 # Avatars are decoded and shrunk to their on-screen size before they reach
 # the UI, so a 640 px photo costs ~10 KB of memory, not 1.6 MB.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
@@ -101,7 +102,11 @@ gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
 gstreamer-video = { version = "0.25", optional = true }
 
+[dev-dependencies]
+wat = "1"
+
 [features]
+plugins = ["dep:wasmi"]
 # Never enabled: marks the country names in countries.rs for the
 # translation check (src/i18n.rs scans the sources for tr!).
 i18n_marks = []

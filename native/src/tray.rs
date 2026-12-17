@@ -20,6 +20,9 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use crate::{AppWindow, notify, settings, with_app};
 
+#[path = "streamer.rs"]
+mod streamer;
+
 const POLL: Duration = Duration::from_millis(100);
 /// The unread count is looked up once per this many polls.
 const UNREAD_EVERY: u32 = 10;
@@ -58,7 +61,7 @@ impl Tray {
         let image = image::load_from_memory(ICON).ok()?.into_rgba8();
         let (w, h) = image.dimensions();
         let icon = Icon::from_rgba(image.into_raw(), w, h).ok()?;
-        let label = notify::mute_all();
+        let label = notify::muted_by_user();
         let open = MenuItem::with_id("open", tr!("Open Pitergram"), true, None);
         let mute = MenuItem::with_id("mute", mute_label(label), true, None);
         let lock = MenuItem::with_id("lock", tr!("Lock"), true, None);
@@ -78,7 +81,7 @@ impl Tray {
 
     /// Brings label and tooltip in line with the shared state.
     fn sync(&mut self) {
-        let mute = notify::mute_all();
+        let mute = notify::muted_by_user();
         if mute != self.label {
             self.label = mute;
             self.mute.set_text(mute_label(mute));
@@ -202,7 +205,7 @@ pub fn repaint_all(ui: &AppWindow) {
 }
 
 fn toggle_mute() {
-    let on = !notify::mute_all();
+    let on = !notify::muted_by_user();
     notify::set_mute_all(on);
     with_app(|app| {
         app.settings.mute_all = on;
@@ -223,6 +226,7 @@ fn repaint_soon() {
 /// Creates the tray, hooks window close and focus, and starts the poll timer.
 /// The returned timer must be kept alive for as long as the loop runs.
 pub fn init(ui: &AppWindow) -> slint::Timer {
+    streamer::init(ui);
     start_icon();
 
     ui.window().on_close_requested(|| {
@@ -232,8 +236,25 @@ pub fn init(ui: &AppWindow) -> slint::Timer {
         // Hidden, not destroyed: the event loop keeps running for the tray.
         slint::CloseRequestResponse::HideWindow
     });
-    ui.window().on_winit_window_event(|_, event| {
+    let mut emergency = crate::network_audit::hotkey();
+    ui.window().on_winit_window_event(move |_, event| {
+        emergency(event);
         match event {
+            winit::event::WindowEvent::KeyboardInput { event, is_synthetic, .. }
+                if event.logical_key == winit::keyboard::NamedKey::F8 =>
+            {
+                if !is_synthetic && event.state.is_pressed() && !event.repeat {
+                    crate::passcode::touch();
+                    streamer::toggle();
+                    if let Ok(mut tip) = TOOLTIP.lock() {
+                        *tip = tooltip(0);
+                    }
+                    sync_icon();
+                }
+                return slint::winit_030::EventResult::PreventDefault;
+            }
+            winit::event::WindowEvent::DroppedFile(_) | winit::event::WindowEvent::HoveredFile(_)
+                if notify::streaming() => return slint::winit_030::EventResult::PreventDefault,
             winit::event::WindowEvent::Focused(on) => {
                 notify::set_focused(*on);
                 if *on {
@@ -249,7 +270,7 @@ pub fn init(ui: &AppWindow) -> slint::Timer {
             // Activity for the passcode's auto-lock, plus Mouse 4/5 chat navigation.
             winit::event::WindowEvent::MouseInput { state, button, .. } => {
                 crate::passcode::touch();
-                if *state == winit::event::ElementState::Pressed {
+                if !notify::streaming() && *state == winit::event::ElementState::Pressed {
                     match button {
                         winit::event::MouseButton::Back => crate::navigate_chat_soon(false),
                         winit::event::MouseButton::Forward => crate::navigate_chat_soon(true),
@@ -297,7 +318,7 @@ pub fn init(ui: &AppWindow) -> slint::Timer {
         let window = ui.window();
         notify::set_shown(window.is_visible() && !window.is_minimized());
         if tick % UNREAD_EVERY == 0 {
-            let unread = with_app(|app| app.unread_total()).unwrap_or(0);
+            let unread = if notify::streaming() { 0 } else { with_app(|app| app.unread_total()).unwrap_or(0) };
             if let Ok(mut tip) = TOOLTIP.lock() {
                 *tip = tooltip(unread);
             }

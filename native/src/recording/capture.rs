@@ -44,6 +44,8 @@ impl Pcm {
 fn encode(samples: &[f32], cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
     let mut encoder = OpusEncoder::new(RATE as i32, 1, Application::Voip).ok()?;
     encoder.bitrate_bps = 24000;
+    // Auto-detected music can trigger a CELT shift overflow in opus-decoder 0.1.1.
+    encoder.signal_type = Some(opus_pure::Signal::Voice);
     let head = OpusHead::for_encoder(&encoder, RATE as u32);
     // Ogg granules count 48 kHz samples, including the encoder's lookahead.
     let end = samples.len() * 3 + usize::from(head.pre_skip);
@@ -87,13 +89,22 @@ pub fn record(
         traits::{DeviceTrait, HostTrait, StreamTrait},
     };
     use std::time::{Duration, Instant};
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSBundle, NSString};
+        NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(&NSString::from_str("NSMicrophoneUsageDescription"))?;
+    }
     let device = if microphone.is_empty() {
         cpal::default_host().default_input_device()
     } else {
-        super::inputs::available().into_iter()
+        super::inputs::available()
+            .into_iter()
             .find_map(|(name, device)| (name == microphone).then_some(device))
     };
-    let Some(device) = device else { return Some(Event::Unavailable) };
+    let Some(device) = device else {
+        return Some(Event::Unavailable);
+    };
     let config = device.default_input_config().ok()?;
     let format = config.sample_format();
     let channels = usize::from(config.channels());
@@ -146,6 +157,29 @@ pub fn record(
         return None;
     }
     stream.play().ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        // CoreAudio can deliver silence while the first-use prompt is open or access is denied.
+        use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match unsafe { AVCaptureDevice::authorizationStatusForMediaType(AVMediaTypeAudio?) } {
+                AVAuthorizationStatus::Authorized => break,
+                AVAuthorizationStatus::NotDetermined if Instant::now() < deadline => {
+                    if stop.recv_timeout(Duration::from_millis(100))
+                        != Err(mpsc::RecvTimeoutError::Timeout)
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let mut pcm = pcm.lock().ok()?;
+        pcm.samples.clear();
+        pcm.phase = 0;
+        pcm.sum = 0.0;
+    }
     events.send(Event::Started).ok()?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(LIMIT as u64) {
@@ -181,6 +215,29 @@ pub fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_tone_plays_through_the_voice_decoder() {
+        let mut pcm = Pcm::new();
+        let tone: Vec<_> = (0..24_000)
+            .map(|i| (std::f32::consts::TAU * 440.0 * i as f32 / 48_000.0).sin() * 0.5)
+            .collect();
+        pcm.push(&tone, 1, 48_000);
+        let bytes = encode(&pcm.samples, || false).unwrap();
+        let mut ogg = opus_pure::OggOpusReader::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut decoder = opus_decoder::OpusDecoder::new(48_000, 1).unwrap();
+        let mut buffer = [0.0; 5760];
+        let mut decoded = Vec::new();
+        for packet in ogg.packets() {
+            let n = decoder
+                .decode_float(&packet.unwrap().data, &mut buffer, false)
+                .unwrap();
+            decoded.extend_from_slice(&buffer[..n]);
+        }
+        assert!((24_000..=24_960).contains(&decoded.len()));
+        assert!(decoded.iter().all(|s| s.is_finite()));
+        assert!(decoded.iter().any(|s| s.abs() > 0.1));
+    }
 
     #[test]
     fn stereo_fragments_become_bounded_mono_ogg_with_exact_end_trim() {

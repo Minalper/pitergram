@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)
-[[ "$GITHUB_REF_NAME" == "macos-$version-beta."* ]]
+[[ "$GITHUB_REF_NAME" == "macos-$version-beta."* || "$GITHUB_REF_NAME" == "v$version" ]]
 [[ $(awk -F '"' '/^version = / {print $2;exit}' native/Cargo.toml) == "$version" ]]
 work=$(mktemp -d)
 app="$work/image/Pitergram.app"

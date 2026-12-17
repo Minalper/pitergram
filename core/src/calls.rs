@@ -31,7 +31,19 @@ fn error(message: &str) -> UiError {
     UiError::new("VOICE_CALL", message)
 }
 
+pub enum AudioAction {
+    Devices { input: bool },
+    Select { input: bool, uid: String },
+    Mute { input: bool, muted: bool },
+}
+type Choices = Vec<(String, String)>;
+
 pub(crate) enum Command {
+    Audio(
+        i64,
+        AudioAction,
+        tokio::sync::oneshot::Sender<Result<Choices>>,
+    ),
     Dial(i64, enums::InputUser),
     Answer(i64),
     Native(Event),
@@ -47,6 +59,14 @@ impl UiSink {
             .lock()
             .ok()
             .is_some_and(|tx| tx.as_ref().is_some_and(|tx| tx.try_send(command).is_ok()))
+    }
+    pub async fn call_audio(&self, id: i64, action: AudioAction) -> Result<Choices> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.voice(Command::Audio(id, action, tx)) {
+            return Err(error(&tr!("Call service unavailable")));
+        }
+        rx.await
+            .map_err(|_| error(&tr!("Call service unavailable")))?
     }
     pub fn answer_call(&self, id: i64) -> bool {
         self.voice(Command::Answer(id))
@@ -67,7 +87,15 @@ impl UiSink {
     fn status(&self, id: i64, user: i64, status: String, incoming: bool, failure: bool) {
         self.call_state(id, user, status, incoming, failure, false);
     }
-    fn call_state(&self, id: i64, user: i64, status: String, incoming: bool, failure: bool, connected: bool) {
+    fn call_state(
+        &self,
+        id: i64,
+        user: i64,
+        status: String,
+        incoming: bool,
+        failure: bool,
+        connected: bool,
+    ) {
         self.send(vec![UiEvent::Voice {
             connected,
             id,
@@ -232,6 +260,12 @@ impl Session {
                 Some(command) = rx.recv() => command,
             };
             let update = match command {
+                Command::Audio(i, action, reply) if i == id && self.connected.is_some() => {
+                    if let Some(engine) = self.engine.as_mut() {
+                        let _ = reply.send(engine.audio(action));
+                    }
+                    continue;
+                }
                 Command::Native(Event::Signal(data)) => {
                     let req = phone::SendSignalingData {
                         peer: peer.clone(),

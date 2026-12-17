@@ -177,6 +177,10 @@ export struct ReactionRow {
     chips: [ReactionChip],
 }
 
+export struct DownloadRow {
+    id: int, name: string, detail: string, priority: int, state: string,
+}
+
 // A file attached to a message (a document), drawn as a card in the bubble.
 export struct FileItem {
     // Message id of the file (an album of files has one per file)
@@ -204,7 +208,9 @@ export struct PickerRow {
     items: [PickerItem],
 }
 
+export struct PollChoice { label: string, selected: bool }
 export struct MessageItem {
+    is-poll: bool,
     id: int,
     text: string,
     // "Фото", "Видео"… for content not drawn yet
@@ -305,12 +311,27 @@ export global Player {
 // build), and the text scale. Rust sets `light` and `scale` from the
 // settings at start and when they change.
 export global Theme {
+    in-out property <bool> pack-active;
+    in-out property <bool> pack-error;
+    in-out property <string> pack-family;
+    in-out property <color> pack-accent;
+    in-out property <color> pack-tint;
+    in-out property <bool> pack-rounded;
+    in-out property <int> pack-spacing;
+    in-out property <int> pack-transition;
+    callback pick-pack(bool);
+    // Settings refreshes also write the regular font and accent.
+    changed family => { if root.pack-active && root.family != root.pack-family { root.family = root.pack-family; } }
+    changed accent => { if root.pack-active && root.accent != root.pack-accent { root.accent = root.pack-accent; } }
+    pure function surface(base: color) -> color {
+        return root.pack-active ? root.pack-tint.mix(base, 0.12) : base;
+    }
     in-out property <bool> light: false;
     // "Размер текста": 0.9 small, 1 normal, 1.12 large
     in-out property <float> scale: 1;
-    out property <color> bg: root.light ? #ffffff : #0e1621;
-    out property <color> raised: root.light ? #ffffff : #17212b;
-    out property <color> input: root.light ? #f1f3f5 : #242f3d;
+    out property <color> bg: root.surface(root.light ? #ffffff : #0e1621);
+    out property <color> raised: root.surface(root.light ? #ffffff : #17212b);
+    out property <color> input: root.surface(root.light ? #f1f3f5 : #242f3d);
     out property <color> hover: root.light ? #f1f3f5 : #202b36;
     out property <color> active: root.light ? root.accent : root.accent.mix(root.raised, 0.32);
     // Text on the selected chat
@@ -336,7 +357,9 @@ export global Theme {
     public pure function ink(id: int, normal: color) -> color {
         return root.rainbow ? Colors.hsv(mod(root.phase + mod(abs(id), 12) * 30, 360), root.light ? 88% : 54%, root.light ? 48% : 100%) : normal;
     }
-    out property <duration> transition-time: root.motion ? 130ms : 0ms;
+    out property <duration> transition-time: !root.motion ? 0ms : root.pack-active ? root.pack-transition * 1ms : 130ms;
+    out property <length> spacing: root.pack-active ? root.pack-spacing * 1px : 10px;
+    out property <bool> rounded-icons: root.pack-active && root.pack-rounded;
     callback pick-accent(int);
     callback pick-font(bool);
     in-out property <bool> can-pick-microphone;
@@ -359,7 +382,7 @@ export global Theme {
     out property <color> chat-bottom: root.light ? #f0f4fa : #0b121a;
     // The pattern is drawn in white; the light look tints it dark blue.
     out property <color> pattern-tint: root.light ? #305070 : transparent;
-    out property <length> column: 820px;
+    out property <length> column: 840px - 2 * root.spacing;
 }
 
 // SVG-like icons: a path in a 24×24 box.
@@ -1543,6 +1566,7 @@ component MessageView inherits VerticalLayout {
     // An inline button: message id, row, column.
     callback press-button(int, int, int);
     // The comments of a channel post: message id.
+    callback open-poll(int);
     callback open-discussion(int);
     callback react(int, string);
     callback want-emoji(string);
@@ -1612,7 +1636,7 @@ component MessageView inherits VerticalLayout {
             property <length> meta-w: meta-probe.preferred-width + 10px;
             // A short single line keeps the time on the same line, as Telegram does.
             property <bool> inline: !root.m.multiline && root.m.text != "" && measure.preferred-width + self.meta-w <= self.max-text;
-            property <length> content: max(self.inline ? measure.preferred-width + self.meta-w : min(measure.preferred-width, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
+            property <length> content: max(self.inline ? measure.preferred-width + self.meta-w : min(measure.preferred-width, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 || root.m.is-poll ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
             width: self.has-media ? self.mw + 2 * self.mpad : self.wide ? root.max-bubble : min(root.max-bubble, self.content + 2 * self.pad-x + 1px);
             background: Theme.flat || self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
             border-top-left-radius: 18px;
@@ -1821,7 +1845,13 @@ component MessageView inherits VerticalLayout {
                         root.wheel(dy);
                     }
                 }
-                if root.m.media != "": Text {
+                if root.m.is-poll: Button {
+                    text: @tr("Open poll"); enabled: !root.select-mode;
+                    accessible-role: button; accessible-label: self.text;
+                    accessible-action-default => { if (self.enabled) { self.clicked(); } }
+                    clicked => { root.open-poll(root.m.id); }
+                }
+                if !root.m.is-poll && root.m.media != "": Text {
                     TouchArea {
                         enabled: root.m.media-link != "" && !root.select-mode;
                         mouse-cursor: self.enabled ? pointer : default;
@@ -3278,7 +3308,25 @@ component SettingsPanel inherits Rectangle {
             }
 
             if root.page == "general": SettingsCard {
-                VerticalLayout {
+                SettingsRow {
+                    label: @tr("Apply theme pack…"); value: "JSON";
+                    tint: Theme.accent;
+                    icon: Theme.rounded-icons ? "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 3v18" : "M4 4h16v16H4zM12 4v16";
+                    clicked => { Theme.pick-pack(false); }
+                }
+                if Theme.pack-error: Text {
+                    text: @tr("Cannot read theme pack. Choose a valid JSON file up to 4 KiB.");
+                    color: Theme.danger; wrap: word-wrap;
+                }
+                if Theme.pack-active: VerticalLayout {
+                    spacing: Theme.spacing;
+                    Text { text: Theme.pack-family; color: Theme.text; horizontal-alignment: center; overflow: elide; }
+                    Button {
+                        kind: "link"; text: @tr("Reset theme pack");
+                        clicked => { Theme.pick-pack(true); }
+                    }
+                }
+                if !Theme.pack-active: VerticalLayout {
                     padding: 12px;
                     spacing: 10px;
                     Text { text: @tr("Accent colour"); color: Theme.text; font-weight: 600; }
@@ -3303,12 +3351,12 @@ component SettingsPanel inherits Rectangle {
                         }
                     }
                 }
-                if Theme.can-pick-font: SettingsRow {
+                if Theme.can-pick-font && !Theme.pack-active: SettingsRow {
                     label: @tr("Font"); value: Theme.family;
                     tint: Theme.accent; icon: "M4 19L11 4h2l7 15M7 14h10";
                     clicked => { Theme.pick-font(false); }
                 }
-                if Theme.can-pick-font && Theme.family != "Segoe UI": Button {
+                if Theme.can-pick-font && !Theme.pack-active && Theme.family != "Segoe UI": Button {
                     kind: "link"; text: @tr("Reset font");
                     clicked => { Theme.pick-font(true); }
                 }
@@ -3325,7 +3373,7 @@ component SettingsPanel inherits Rectangle {
                     label: @tr("Text size");
                     value: root.text-size;
                     tint: #f0a33a;
-                    icon: "M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h6v1M17 11v8M16 19h2";
+                    icon: Theme.rounded-icons ? "M3 8q0-3 3-3h6q3 0 3 3M9 5v14M6 19h6M14 13q0-2 2-2h3q2 0 2 2M17.5 11v8" : "M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h6v1M17 11v8M16 19h2";
                     clicked => {
                         root.cycle-text-size();
                     }
@@ -3596,7 +3644,14 @@ export component AppWindow inherits Window {
     callback update-notes();
     // The badge: "О программе" in the settings
     callback open-update();
-    title: root.space-secondary ? "Pitergram" : root.window-title;
+    in property <bool> streaming;
+    out property <bool> stream-ready: root.streaming && root.stage == "ready" && !root.space-open;
+    in-out property <int> stream-selected: -1;
+    in property <int> stream-count;
+    callback stream-pick(int);
+    changed stream-ready => { root.stream-selected = -1; }
+    changed streaming => { if (!root.streaming && !root.space-visible) { keys.focus(); } }
+    title: root.streaming || root.space-secondary ? "Pitergram" : root.window-title;
     icon: @image-url("../icons/32x32.png");
     preferred-width: 960px;
     preferred-height: 680px;
@@ -3655,7 +3710,24 @@ export component AppWindow inherits Window {
     in property <string> voice-name;
     in-out property <string> voice-time;
     callback voice-tick(string) -> string;
-    out property <length> call-height: root.voice-id != "" && root.stage == "ready" ? 66px : 0px;
+    callback voice-audio(bool, string, string, string);
+    in-out property <bool> voice-muted;
+    in-out property <bool> voice-silent;
+    in-out property <bool> voice-pending;
+    in-out property <string> voice-input;
+    in-out property <string> voice-output;
+    in-out property <int> voice-picker;
+    in-out property <[[string]]> voice-devices;
+    changed voice-id => {
+        root.voice-muted = false;
+        root.voice-silent = false;
+        root.voice-pending = false;
+        root.voice-input = root.voice-id == "" ? "" : Theme.microphone;
+        root.voice-output = "";
+        root.voice-picker = 0;
+        root.voice-devices = [];
+    }
+    out property <length> call-height: root.voice-id != "" && root.stage == "ready" ? (root.voice-time == "" ? 66px : 120px) : 0px;
     Timer {
         running: root.call-height > 0px && root.voice-time != "";
         interval: 1s;
@@ -3676,6 +3748,19 @@ export component AppWindow inherits Window {
     in-out property <bool> stick-bottom: true;
     callback load-older();
     callback send-text(string);
+    in property <int> poll-id;
+    in property <bool> poll-busy;
+    in property <bool> poll-editable;
+    in property <bool> poll-selected;
+    in property <string> poll-question;
+    in property <string> poll-info;
+    in property <string> poll-solution;
+    in property <[PollChoice]> poll-choices;
+    out property <bool> poll-visible: root.poll-id > 0 && root.chat-open && root.stage == "ready";
+    callback close-poll();
+    callback pick-poll(int);
+    callback refresh-poll();
+    callback send-vote();
     callback open-schedule();
     callback close-schedule();
     callback schedule-preset(int);
@@ -3729,6 +3814,8 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+    in property <bool> plugin-enabled: false;
+    callback transform-selection(int, int);
     in property <bool> commands-allowed;
     out property <bool> commands-enabled: root.commands-allowed && root.chat-open && root.chat-can-post && root.stage == "ready" && root.bar-mode != "edit" && !root.select-mode;
     in-out property <bool> commands-open;
@@ -3776,6 +3863,17 @@ export component AppWindow inherits Window {
     in property <bool> info-has-photo;
     in property <bool> info-saved;
     in property <bool> info-can-mute;
+    in property <bool> info-group;
+    in-out property <string> invite-bot-name;
+    in-out property <bool> invite-bot-busy;
+    in-out property <int> invite-bot-epoch;
+    callback invite-bot();
+    public function clear-invite-bot() {
+        root.invite-bot-name = "";
+        root.invite-bot-busy = false;
+        root.invite-bot-epoch += 1;
+    }
+    changed info-open => { if (!root.info-open) { root.clear-invite-bot(); } }
     in property <[ProfileLine]> info-lines;
     in property <[SharedTab]> info-media-tabs;
     in-out property <string> info-media-kind;
@@ -4141,6 +4239,8 @@ export component AppWindow inherits Window {
     callback open-proxy();
     callback proxy-check();
     callback proxy-save();
+    callback audit-peers() -> string;
+    callback emergency-exit();
     in-out property <bool> proxy-open;
     in-out property <int> proxy-epoch;
     in-out property <bool> proxy-enabled;
@@ -4160,6 +4260,14 @@ export component AppWindow inherits Window {
     // Pictures and the full-window viewer
     callback want-picture(int);
     callback open-picture(int);
+    in-out property <bool> downloads-open;
+    private property <bool> downloads-allowed: root.stage == "ready" && !root.space-secondary;
+    changed downloads-allowed => { if (!root.downloads-allowed) { root.download-action(0, "clear"); } }
+    in property <[DownloadRow]> download-rows;
+    in property <int> download-sort;
+    in property <int> download-limit;
+    callback download-action(int, string);
+
     // File cards: download, cancel or open
     callback file-click(int);
     // Links in message text
@@ -4169,6 +4277,7 @@ export component AppWindow inherits Window {
     // Inline buttons under messages
     callback press-button(int, int, int);
     // The comments of a channel post: open its discussion group
+    callback open-poll(int);
     callback open-discussion(int);
     callback viewer-close();
     callback viewer-prev();
@@ -4212,12 +4321,12 @@ export component AppWindow inherits Window {
     }
     forward-focus: keys;
     keys := FocusScope {
-        visible: !root.space-visible;
-        enabled: !root.space-visible;
+        visible: !root.streaming && !root.space-visible;
+        enabled: !root.streaming && !root.space-visible;
         width: root.width;
         height: root.height;
         capture-key-pressed(event) => {
-            if (root.space-visible) { return accept; }
+            if (root.streaming || root.space-visible) { return accept; }
             // Space pauses a video in the viewer; Left/Right switches media.
             if (event.text == " " && root.viewer-open && root.viewer-video) {
                 root.viewer-toggle-play();
@@ -4244,6 +4353,10 @@ export component AppWindow inherits Window {
                 root.lock-now();
                 return accept;
             }
+            if (root.downloads-open && root.downloads-allowed) {
+                if (event.text == Key.Escape) { root.downloads-open = false; }
+                return accept;
+            }
             if (root.accounts-open) {
                 if (event.text == Key.Escape) { root.accounts-open = false; }
                 if (event.text == "1") { root.switch-account(1); }
@@ -4253,6 +4366,10 @@ export component AppWindow inherits Window {
             }
             if (root.note-state != "") {
                 if (event.text == Key.Escape) { root.note-cancel(); }
+                return accept;
+            }
+            if (root.poll-visible) {
+                if (event.text == Key.Escape) { root.close-poll(); }
                 return accept;
             }
             if (root.schedule-visible) {
@@ -4452,6 +4569,19 @@ export component AppWindow inherits Window {
                                 height: 7px;
                                 border-radius: 3.5px;
                                 background: Theme.accent;
+                            }
+                        }
+                    }
+                    if root.downloads-allowed: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px; height: 32px; border-radius: 16px;
+                            background: downloads-touch.has-hover ? Theme.hover : transparent;
+                            accessible-role: button; accessible-label: @tr("Downloads");
+                            StrokeIcon { stroke-width: 2px; commands: "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4"; }
+                            downloads-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.download-action(0, "open"); }
                             }
                         }
                     }
@@ -5421,6 +5551,7 @@ export component AppWindow inherits Window {
                                         press-button(id, r, c) => {
                                             root.press-button(id, r, c);
                                         }
+                                        open-poll(id) => { root.open-poll(id); }
                                         open-discussion(id) => {
                                             root.open-discussion(id);
                                         }
@@ -5833,6 +5964,18 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        if root.plugin-enabled: VerticalLayout {
+                            alignment: end;
+                            Button {
+                                width: 32px; kind: "ghost"; text: "fx";
+                                accessible-role: button;
+                                accessible-label: @tr("Transform selected text");
+                                accessible-action-default => { self.clicked(); }
+                                clicked => {
+                                    root.transform-selection(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset);
+                                }
+                            }
+                        }
                         if root.commands-enabled: VerticalLayout {
                             alignment: end;
                             Button {
@@ -6239,6 +6382,21 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        if root.info-group && root.chat-join == "" && root.stage == "ready" && !root.space-open: VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Field {
+                                placeholder: "@username";
+                                text <=> root.invite-bot-name;
+                                enabled: !root.invite-bot-busy;
+                                accepted(value) => { if (value != "") { root.invite-bot(); } }
+                            }
+                            Button {
+                                text: root.invite-bot-busy ? "…" : @tr("Add bot");
+                                enabled: root.invite-bot-name != "" && !root.invite-bot-busy;
+                                clicked => { root.invite-bot(); }
+                            }
+                        }
                         if root.info-error != "": Rectangle {
                             height: 44px;
                             Text {
@@ -6675,6 +6833,31 @@ export component AppWindow inherits Window {
         close => {
             root.proxy-open = false;
         }
+        HorizontalLayout {
+            spacing: 12px;
+            Button {
+                kind: "ghost";
+                text: @tr("Network audit");
+                clicked => { audit.text = root.audit-peers(); }
+            }
+            Button {
+                background: Theme.danger;
+                text: @tr("Exit immediately");
+                clicked => { root.emergency-exit(); }
+            }
+        }
+        Text {
+            text: @tr("Ctrl+Shift+K exits while this window is active. Unsaved changes may be lost.");
+            color: Theme.dim; font-size: 13px; wrap: word-wrap;
+        }
+        audit := Text {
+            visible: self.text != "";
+            color: Theme.text; font-size: 14px; wrap: char-wrap;
+        }
+        if audit.text != "": Text {
+            text: @tr("Current TCP peers of this app, including local bridges. Proxies can hide destinations. No UDP, history, credentials or message content. Click Network audit to refresh.");
+            color: Theme.dim; font-size: 13px; wrap: word-wrap;
+        }
         // Use the proxy: on/off
         Rectangle {
             height: 24px;
@@ -6888,6 +7071,45 @@ export component AppWindow inherits Window {
     }
 
     // ---- Forward picker
+    if root.poll-visible: Modal {
+        width: root.width; height: root.height;
+        title: @tr("Poll");
+        close => { root.close-poll(); }
+        if root.poll-question != "": Text {
+            text: root.poll-question; wrap: word-wrap; color: Theme.text; font-weight: 600;
+        }
+        Text { text: root.poll-busy ? @tr("Loading…") : root.poll-info; wrap: word-wrap; color: Theme.dim; }
+        for choice[i] in root.poll-choices: Rectangle {
+            height: max(42px, label.preferred-height + 16px);
+            border-radius: 8px;
+            background: choice.selected ? Theme.accent : poll-touch.has-hover && poll-touch.enabled ? Theme.hover : Theme.input;
+            accessible-role: button; accessible-label: label.text;
+            accessible-action-default => { if (poll-touch.enabled) { root.pick-poll(i); } }
+            label := Text {
+                x: 10px; width: parent.width - 20px; wrap: word-wrap;
+                color: choice.selected ? Theme.accent-text : Theme.text;
+                text: (choice.selected ? "✓  " : "") + choice.label;
+            }
+            poll-touch := TouchArea {
+                enabled: root.poll-editable && !root.poll-busy;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { root.pick-poll(i); }
+            }
+        }
+        if root.poll-solution != "": Text { text: root.poll-solution; color: Theme.text; wrap: word-wrap; }
+        if root.poll-editable: Button {
+            text: @tr("Vote"); enabled: root.poll-selected && !root.poll-busy;
+            accessible-role: button; accessible-label: self.text;
+            accessible-action-default => { if (self.enabled) { self.clicked(); } }
+            clicked => { root.send-vote(); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: @tr("Refresh"); kind: "ghost"; enabled: !root.poll-busy; clicked => { root.refresh-poll(); } }
+            Button { text: @tr("Close"); kind: "ghost"; clicked => { root.close-poll(); } }
+        }
+    }
+
     if root.schedule-visible: Modal {
         width: root.width; height: root.height; box-width: 580px;
         title: @tr("Scheduled messages");
@@ -6947,6 +7169,55 @@ export component AppWindow inherits Window {
             Button { kind: "ghost"; text: @tr("Refresh"); enabled: !root.schedule-busy; clicked => { root.schedule-refresh(); } }
             Button { kind: "ghost"; text: @tr("Close"); enabled: !root.schedule-writing; clicked => { root.close-schedule(); } }
         }
+    }
+
+    if root.downloads-open && root.downloads-allowed: Modal {
+        width: root.width; height: root.height; box-width: 590px;
+        title: @tr("Downloads");
+        close => { root.downloads-open = false; }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { kind: root.download-sort == 0 ? "primary" : "ghost"; text: @tr("Priority"); clicked => { root.download-action(0, "sort"); } }
+            Button { kind: root.download-sort == 1 ? "primary" : "ghost"; text: @tr("Type"); clicked => { root.download-action(1, "sort"); } }
+            Button { kind: root.download-sort == 2 ? "primary" : "ghost"; text: @tr("Chat"); clicked => { root.download-action(2, "sort"); } }
+            Button {
+                width: 150px; kind: "ghost";
+                text: root.download-limit == 0 ? @tr("Unlimited") : root.download-limit + " KiB/s";
+                accessible-role: button; accessible-label: @tr("Speed limit") + ": " + self.text;
+                clicked => { root.download-action(0, "limit"); }
+            }
+        }
+        if root.download-rows.length == 0: Text { text: @tr("No downloads"); color: Theme.dim; }
+        if root.download-rows.length > 0: ListView {
+            height: min(root.height < 530px ? 216px : 288px, root.download-rows.length * 72px);
+            for row in root.download-rows: Rectangle {
+                height: 72px;
+                HorizontalLayout {
+                    padding-top: 12px; padding-bottom: 12px; padding-right: 20px; spacing: 4px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: row.name; color: Theme.text; overflow: elide; wrap: no-wrap; }
+                        Text { text: row.detail; color: Theme.dim; font-size: 12px; overflow: elide; wrap: no-wrap; }
+                    }
+                    if row.state != "done": Button {
+                        width: 88px; kind: "ghost";
+                        text: row.priority == 1 ? @tr("High") : row.priority == -1 ? @tr("Low") : @tr("Normal");
+                        clicked => { root.download-action(row.id, "priority"); }
+                    }
+                    Button {
+                        width: 90px; kind: "ghost";
+                        text: row.state == "done" ? @tr("Show") : row.state == "failed" ? @tr("Retry") : row.state == "paused" ? @tr("Resume") : @tr("Pause");
+                        clicked => { root.download-action(row.id, "toggle"); }
+                    }
+                    Button {
+                        width: 32px; kind: "ghost"; text: "×";
+                        accessible-role: button; accessible-label: row.state == "done" ? @tr("Remove") : @tr("Cancel");
+                        clicked => { root.download-action(row.id, "remove"); }
+                    }
+                }
+            }
+        }
+        Button { kind: "ghost"; text: @tr("Close"); clicked => { root.downloads-open = false; } }
     }
 
     if root.forward-open: Modal {
@@ -7872,6 +8143,7 @@ export component AppWindow inherits Window {
         }
         TouchArea { }
         HorizontalLayout {
+            y: 0px; height: 66px;
             padding: 10px;
             spacing: 12px;
             Rectangle {
@@ -7910,6 +8182,77 @@ export component AppWindow inherits Window {
             DangerButton {
                 text: root.voice-incoming ? @tr("Decline") : @tr("Hang up");
                 clicked => { root.voice-action(root.voice-id, false); }
+            }
+        }
+        if root.voice-time != "": HorizontalLayout {
+            y: 66px; height: 44px; padding-left: 10px; padding-right: 10px; spacing: 10px;
+            for input in [true, false]: channel := Rectangle {
+                horizontal-stretch: 1;
+                property <bool> muted: input ? root.voice-muted : root.voice-silent;
+                property <string> device: input ? root.voice-input : root.voice-output;
+                property <string> title: input ? @tr("Microphone") : @tr("Speaker");
+                background: self.muted ? #602f3e : #102635;
+                border-radius: 10px;
+                HorizontalLayout {
+                    Rectangle {
+                        width: min(160px, root.width * 0.19);
+                        accessible-role: button;
+                        accessible-label: channel.title + ": " + action.text;
+                        accessible-action-default => { root.voice-audio(input, "mute", "", ""); }
+                        action := Text {
+                            text: channel.muted ? @tr("Unmute") : @tr("Mute");
+                            color: white; font-weight: 600; font-size: 14px; overflow: elide;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            enabled: !root.voice-pending; mouse-cursor: pointer;
+                            clicked => { root.voice-audio(input, "mute", "", ""); }
+                        }
+                    }
+                    Rectangle { width: 1px; background: #ffffff30; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        accessible-role: button;
+                        accessible-label: channel.title + ": " + device-name.text;
+                        accessible-action-default => { root.voice-audio(input, "list", "", ""); }
+                        VerticalLayout {
+                            padding-left: 10px; padding-right: 8px;
+                            Text { text: channel.title + " ▾"; color: #baf3df; font-size: 12px; overflow: elide; vertical-alignment: center; }
+                            device-name := Text {
+                                text: channel.device == "" ? @tr("System default") : channel.device;
+                                color: white; font-size: 13px; overflow: elide; vertical-alignment: center;
+                            }
+                        }
+                        TouchArea {
+                            enabled: !root.voice-pending; mouse-cursor: pointer;
+                            clicked => { root.voice-audio(input, "list", "", ""); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.call-height > 0px && root.voice-picker != 0: Rectangle {
+        y: root.call-height; height: root.height - root.call-height;
+        TouchArea { clicked => { root.voice-picker = 0; } }
+        Rectangle {
+            y: 0px; width: parent.width / 2 - 10px;
+            x: root.voice-picker == 1 ? 8px : parent.width - self.width - 8px;
+            height: min(parent.height, 44px * root.voice-devices.length + 8px);
+            background: Theme.bg; border-radius: 10px; border-width: 1px; border-color: Theme.dim;
+            ListView {
+                x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                for row in root.voice-devices: Rectangle {
+                    height: 44px;
+                    background: voice-pick.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: row[0];
+                    accessible-action-default => { root.voice-audio(root.voice-picker == 1, "select", row[1], row[0]); }
+                    Text { x: 10px; width: parent.width - 20px; text: row[0]; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                    voice-pick := TouchArea {
+                        enabled: !root.voice-pending; mouse-cursor: pointer;
+                        clicked => { root.voice-audio(root.voice-picker == 1, "select", row[1], row[0]); }
+                    }
+                }
             }
         }
     }
@@ -8008,7 +8351,7 @@ export component AppWindow inherits Window {
     }
     }
 
-    if root.space-visible: space := FocusScope {
+    if !root.streaming && root.space-visible: space := FocusScope {
         width: root.width; height: root.height;
         property <string> page;
         property <string> query;
@@ -8369,6 +8712,72 @@ export component AppWindow inherits Window {
                         space.confirm = "";
                     }
                 }
+            }
+        }
+    }
+
+    // Separate focus tree: no composer, avatar, preview, media, modal or alert bindings.
+    if root.streaming: stream := FocusScope {
+        width: root.width; height: root.height;
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "l" || event.text == "L" || event.text == "д" || event.text == "Д" || event.text == "\u{c}")) {
+                root.lock-now();
+                return accept;
+            }
+            reject
+        }
+        Rectangle { background: Theme.bg; }
+        Rectangle {
+            y: 0; height: 56px; background: Theme.raised;
+            Text { x: 20px; text: @tr("Streamer mode") + "  ·  F8"; color: Theme.accent; font-weight: 600; }
+            if root.passcode-on && (root.stage == "ready" || root.space-open): Button {
+                x: parent.width - 132px; width: 112px; text: @tr("Lock"); clicked => { root.lock-now(); }
+            }
+        }
+        if root.stream-ready: HorizontalLayout {
+            y: 56px; height: root.height - 56px;
+            Rectangle {
+                width: min(320px, root.width * 0.36); background: Theme.raised;
+                ListView {
+                    for i in root.dialogs.length: stream-row := Rectangle {
+                        height: 60px;
+                        accessible-role: button;
+                        accessible-label: @tr("Chat") + " " + (i + 1);
+                        accessible-action-default => { root.stream-pick(i); }
+                        background: root.stream-selected == i ? Theme.active : stream-hit.has-hover ? Theme.hover : Theme.raised;
+                        Text { x: 20px; text: stream-row.accessible-label; color: root.stream-selected == i ? Theme.active-text : Theme.text; }
+                        stream-hit := TouchArea { clicked => { root.stream-pick(i); } }
+                    }
+                }
+            }
+            Rectangle {
+                if root.stream-selected < 0 || root.stream-count <= 0: Text {
+                    text: root.stream-selected < 0 ? @tr("Select a chat") : root.stream-count < 0 ? "…" : @tr("No messages");
+                    color: Theme.dim;
+                }
+                if root.stream-selected >= 0 && root.stream-count > 0: ListView {
+                    for i in root.stream-count: Rectangle {
+                        height: 58px;
+                        Rectangle {
+                            x: 16px; height: 44px; width: parent.width - 32px; border-radius: 12px; background: Theme.raised;
+                            Text { x: 14px; text: @tr("Message") + "   ••••••••"; color: Theme.dim; }
+                        }
+                    }
+                }
+            }
+        }
+        if root.stage == "locked" && !root.space-open: VerticalLayout {
+            width: 300px; height: 158px; spacing: 12px;
+            Text { text: @tr("Pitergram is locked"); color: Theme.text; }
+            pin := Field {
+                password: true; enabled: !root.busy; placeholder: @tr("Passcode");
+                init => { self.grab-focus(); }
+                accepted => { root.unlock(self.text); self.text = ""; }
+            }
+            Button {
+                text: @tr("Unlock"); enabled: !root.busy;
+                clicked => { root.unlock(pin.text); pin.text = ""; }
             }
         }
     }

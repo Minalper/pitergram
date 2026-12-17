@@ -788,29 +788,30 @@ fn invite_link(invite: Option<tl::enums::ExportedChatInvite>) -> Option<String> 
     }
 }
 
+// grammers' single-peer lookup panics on extra chats. Full profiles already include the peer.
+pub(crate) fn profile_chat(
+    client: &grammers_client::Client,
+    chats: Vec<tl::enums::Chat>,
+    id: PeerId,
+) -> Result<Peer, UiError> {
+    chats
+        .into_iter()
+        .map(|chat| Peer::from_raw(client, chat))
+        .find(|peer| peer.id() == id)
+        .ok_or_else(|| UiError::new("PEER_UNKNOWN", "unknown chat"))
+}
+
 pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError> {
     let handles = tg.handles().await?;
     let peer_ref = resolve_peer(&handles, peer_id).await?;
-    let peer = handles.client.resolve_peer(peer_ref).await?;
-    let mut summary = peer_summary(Some(&peer));
-    let phone = match &peer {
-        Peer::User(user) => user.phone().map(str::to_owned),
-        _ => None,
-    };
-    // As "Saved Messages" the own account has no name or photo; the profile
-    // view needs both.
-    if let Peer::User(user) = &peer {
-        if user.is_self() {
-            summary.title = display_name(&peer);
-            summary.photo_id = user.photo().map(|photo| photo.photo_id.to_string());
-        }
-    }
+    let peer;
 
     use tl::enums::ChatFull;
     let mut extra = Extra::default();
     let mut participants = Vec::new();
     let (about, members) = match peer_ref.id.kind() {
         PeerKind::User => {
+            peer = handles.client.resolve_peer(peer_ref).await?;
             let request = tl::functions::users::GetFullUser {
                 id: (&peer_ref).into(),
             };
@@ -829,26 +830,16 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                 chat_id: peer_ref.id.bare_id().unwrap_or_default(),
             };
             let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&request).await?;
-            if summary.kind == "group" {
-                let req = tl::functions::channels::GetParticipants {
-                    channel: (&peer_ref).into(),
-                    filter: tl::enums::ChannelParticipantsFilter::ChannelParticipantsRecent,
-                    offset: 0,
-                    limit: 50,
-                    hash: 0,
-                };
-                if let Ok(tl::enums::channels::ChannelParticipants::Participants(list)) =
-                    handles.client.invoke(&req).await
-                {
-                    participants = format_participants(&list.users);
-                }
-            }
+            peer = profile_chat(&handles.client, full.chats, peer_ref.id)?;
             match full.full_chat {
                 ChatFull::Full(chat) => {
                     extra.muted = is_muted(&chat.notify_settings);
                     extra.invite_link = invite_link(chat.exported_invite);
                     let members = match chat.participants {
                         tl::enums::ChatParticipants::Participants(list) => {
+                            let mut users = full.users;
+                            users.retain(|u| list.participants.iter().any(|p| p.user_id() == u.id()));
+                            participants = format_participants(&users);
                             Some(list.participants.len() as i32)
                         }
                         _ => None,
@@ -864,7 +855,8 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                 channel: (&peer_ref).into(),
             };
             let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&request).await?;
-            if summary.kind == "group" {
+            peer = profile_chat(&handles.client, full.chats, peer_ref.id)?;
+            if matches!(peer, Peer::Group(_)) {
                 let req = tl::functions::channels::GetParticipants {
                     channel: (&peer_ref).into(),
                     filter: tl::enums::ChannelParticipantsFilter::ChannelParticipantsRecent,
@@ -889,6 +881,19 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                 _ => (String::new(), None),
             }
         }
+    };
+
+    let mut summary = peer_summary(Some(&peer));
+    let phone = match &peer {
+        Peer::User(user) => {
+            // Saved Messages hides the account's name and photo outside the profile.
+            if user.is_self() {
+                summary.title = display_name(&peer);
+                summary.photo_id = user.photo().map(|photo| photo.photo_id.to_string());
+            }
+            user.phone().map(str::to_owned)
+        }
+        _ => None,
     };
 
     // Counters are a nicety: a failure leaves the sections out.
@@ -970,6 +975,10 @@ fn path_string(path: PathBuf) -> String {
 pub(crate) async fn resolve_peer(handles: &Handles, peer_id: i64) -> Result<PeerRef, UiError> {
     let unknown = || UiError::new("PEER_UNKNOWN", "unknown chat");
     let id = PeerId::from_bot_api_dialog_id(peer_id).ok_or_else(unknown)?;
+    // Basic groups use only chat_id; supergroups still need their channel access hash.
+    if id.kind() == PeerKind::Chat {
+        return Ok(id.to_ambient_ref());
+    }
     handles
         .session
         .peer_ref(id)
@@ -1516,6 +1525,47 @@ pub fn preview(message: &Message) -> String {
         line = format!("[{}]", media::describe(message).kind);
     }
     line
+}
+
+#[tokio::test]
+async fn group_history_peers_use_the_right_address_and_authority() {
+    use crate::store::{self, session::SqliteSession};
+    use grammers_client::{Client, sender::SenderPool};
+    use grammers_session::types::{ChannelKind, PeerAuth};
+    use std::sync::Arc;
+
+    let db = store::open(":memory:").unwrap();
+    let session = Arc::new(SqliteSession::load(db.clone()).unwrap());
+    let pool = SenderPool::with_configuration(session.clone(), 1, Default::default());
+    let handles = Handles { owner: 1, client: Client::new(pool.handle), session, db };
+    let channel = dialog_id(PeerId::channel(42).unwrap());
+    for id in [0, 42, channel] {
+        assert_eq!(resolve_peer(&handles, id).await.unwrap_err().code, "PEER_UNKNOWN");
+    }
+    handles.session.cache_peer(grammers_session::types::PeerInfo::Channel {
+        id: 42,
+        auth: Some(PeerAuth::from_hash(123)),
+        kind: Some(ChannelKind::Megagroup),
+    }).await.unwrap();
+    let peer = resolve_peer(&handles, channel).await.unwrap();
+    assert!(matches!(tl::enums::InputPeer::from(peer),
+        tl::enums::InputPeer::Channel(c) if c.channel_id == 42 && c.access_hash == 123));
+    let peer = resolve_peer(&handles, -42).await.unwrap();
+    assert!(matches!(tl::enums::InputPeer::from(peer),
+        tl::enums::InputPeer::Chat(c) if c.chat_id == 42));
+
+    // A linked channel can share the basic group's bare ID and appear first.
+    let chats = vec![
+        tl::enums::Chat::ChannelForbidden(tl::types::ChannelForbidden {
+            broadcast: false, megagroup: true, monoforum: false, id: 42,
+            access_hash: 123, title: "Supergroup".into(), until_date: None,
+        }),
+        tl::enums::Chat::Forbidden(tl::types::ChatForbidden { id: 42, title: "Basic".into() }),
+    ];
+    for id in [peer.id, PeerId::channel(42).unwrap()] {
+        assert_eq!(profile_chat(&handles.client, chats.clone(), id).unwrap().id(), id);
+    }
+    assert!(profile_chat(&handles.client, chats, PeerId::chat(43).unwrap()).is_err());
 }
 
 #[test]

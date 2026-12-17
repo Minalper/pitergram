@@ -60,6 +60,9 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
     ui.set_proxy_secret("secret".into());
     ui.set_schedule_open(true);
     ui.set_schedule_draft("Private".into());
+    ui.set_poll_id(45);
+    ui.set_poll_question("Private".into());
+    ui.set_downloads_open(true);
     ui.set_schedule_uncertain(false);
     ui.set_schedule_date("2030-06-01 12:30".into());
     ui.set_schedule_rows(ModelRc::new(VecModel::from(vec![crate::ScheduledRow {
@@ -72,6 +75,8 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
         text: "Private".into(), ..Default::default()
     }])));
     crate::clear_account_modals(&ui);
+    assert_eq!(ui.get_poll_id(), 0);
+    assert!(ui.get_poll_question().is_empty() && !ui.get_downloads_open());
     assert!(!ui.get_space_open());
     assert_eq!(ui.get_space_selected(), -1);
     assert_eq!(slint::Model::row_count(&ui.get_space_dates()), 0);
@@ -368,6 +373,25 @@ fn layout_shot() {
     window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
     assert!(opened.get());
     ui.invoke_set_composer("**Напомнить** о встрече".into());
+    ui.set_poll_id(45);
+    ui.set_poll_question("Когда встречаемся?".into());
+    ui.set_poll_info("Анонимный опрос".into());
+    ui.set_poll_editable(true);
+    ui.set_poll_choices(ModelRc::new(VecModel::from(vec![
+        crate::PollChoice { label: "Сегодня".into(), selected: false },
+        crate::PollChoice { label: "В субботу".into(), selected: true },
+    ])));
+    ui.set_poll_selected(true);
+    assert!(ui.get_poll_visible());
+    save(&window, 640, 540, &dir.join("shot-poll.png"));
+    crate::polls::clear(&ui);
+    ui.set_streaming(true);
+    assert!(ui.get_stream_ready());
+    save(&window, 640, 540, &dir.join("shot-stream.png"));
+    ui.set_streaming(false);
+    ui.set_downloads_open(true);
+    save(&window, 640, 540, &dir.join("shot-downloads.png"));
+    ui.set_downloads_open(false);
     ui.set_schedule_draft(ui.get_composer_text());
     ui.set_schedule_uncertain(false);
     ui.set_schedule_date("2030-06-01 12:30".into());
