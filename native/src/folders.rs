@@ -1,6 +1,4 @@
-//! Chat folders (Telegram's dialog filters) as tabs above the chat list.
-//! Same rules as `inFolder` in `src/lib/ipc.ts` of the WebView build; the
-//! chosen tab is remembered in `native-folder` next to the settings.
+//! Telegram dialog filters. The selected folder ID is account-specific.
 
 use std::cell::RefCell;
 
@@ -14,26 +12,54 @@ use crate::{AppWindow, FolderTab, run, tg, ui, with_app};
 
 const FILE: &str = "native-folder";
 
+#[derive(Default)]
 struct State {
+    owner: i64,
+    pending: bool,
     list: Vec<Folder>,
     /// 0 is "Все чаты".
     active: i32,
 }
 
-thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { list: Vec::new(), active: load_active() });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PinTarget {
+    Global,
+    Folder { id: i32, revision: u64, pinned: bool },
 }
 
-fn load_active() -> i32 {
+impl State {
+    fn pin_target(&self, d: &DialogRow, folder_view: bool) -> Option<PinTarget> {
+        if self.active == 0 { return Some(PinTarget::Global); }
+        if !folder_view || self.active < 2 || self.pending { return None; }
+        let f = self.list.iter().find(|f| f.id == self.active)?;
+        let revision = f.revision?;
+        in_folder(d, f).then(|| PinTarget::Folder {
+            id: f.id, revision, pinned: f.include[..f.pinned_count].contains(&d.id),
+        })
+    }
+
+    fn request(&mut self, owner: i64, busy: bool) -> bool {
+        if owner == 0 || owner != self.owner { return false; }
+        // A remote change during a read or write needs one trailing fetch.
+        self.pending = busy;
+        !busy
+    }
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+fn load_active(owner: i64) -> i32 {
     crate::settings::dir()
-        .and_then(|dir| std::fs::read_to_string(dir.join(FILE)).ok())
+        .and_then(|dir| std::fs::read_to_string(dir.join(format!("{FILE}-{owner}"))).ok())
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(0)
 }
 
-fn save_active(id: i32) {
+fn save_active(owner: i64, id: i32) {
     if let Some(dir) = crate::settings::dir() {
-        let _ = std::fs::write(dir.join(FILE), id.to_string());
+        let _ = std::fs::write(dir.join(format!("{FILE}-{owner}")), id.to_string());
     }
 }
 
@@ -48,14 +74,15 @@ pub fn in_folder(dialog: &DialogRow, folder: &Folder) -> bool {
     if folder.exclude_archived && dialog.archived {
         return false;
     }
-    if folder.exclude_muted && dialog.muted {
+    if folder.exclude_muted && dialog.muted && (!dialog.mentioned || dialog.archived) {
         return false;
     }
-    if folder.exclude_read && dialog.unread == 0 {
+    if folder.exclude_read && dialog.unread == 0 && !dialog.mentioned {
         return false;
     }
     match dialog.kind.as_str() {
         "user" if dialog.bot => folder.bots,
+        "saved" => folder.contacts,
         "user" if dialog.contact => folder.contacts,
         "user" => folder.non_contacts,
         "group" => folder.groups,
@@ -66,7 +93,7 @@ pub fn in_folder(dialog: &DialogRow, folder: &Folder) -> bool {
 
 /// The folder whose chats the list shows now; none for "Все чаты" (or when
 /// the remembered folder no longer exists).
-fn with_active<R>(f: impl FnOnce(Option<&Folder>) -> R) -> R {
+pub fn with_active<R>(f: impl FnOnce(Option<&Folder>) -> R) -> R {
     STATE.with(|state| {
         let state = state.borrow();
         f(state.list.iter().find(|folder| folder.id == state.active))
@@ -86,8 +113,24 @@ pub fn is_all() -> bool {
     with_active(|folder| folder.is_none())
 }
 
-/// Redraws the tabs and their unread counters (chats with unread messages,
-/// not muted ones, as in the WebView build).
+pub fn sort_rows(rows: &mut [&DialogRow], folder: &Folder) {
+    let pins = &folder.include[..folder.pinned_count];
+    rows.sort_by_cached_key(|d| crate::pin_order(pins, d.id, false, d.last_date));
+}
+
+fn badge(dialogs: &[DialogRow], folder: Option<&Folder>) -> i32 {
+    dialogs.iter().filter(|d| {
+        ((!d.muted && d.unread > 0) || (d.mentioned && (!d.muted || !d.archived)))
+            && folder.map_or(!d.archived, |f| in_folder(d, f))
+    }).count() as i32
+}
+
+fn editor_index(list: &[Folder], edit: Option<(i32, u64)>) -> i32 {
+    list.iter().position(|f| edit.is_some_and(|(id, rev)| f.id == id && f.revision == Some(rev)))
+        .map_or(-1, |i| i as i32 + 1)
+}
+
+/// Redraws the tabs and their unread chat counts.
 pub fn refresh_tabs(ui: &AppWindow, dialogs: &[DialogRow]) {
     let tabs: Vec<FolderTab> = STATE.with(|state| {
         let state = state.borrow();
@@ -95,15 +138,11 @@ pub fn refresh_tabs(ui: &AppWindow, dialogs: &[DialogRow]) {
             return Vec::new();
         }
         let current = state.list.iter().any(|f| f.id == state.active);
-        let mut tabs = vec![FolderTab { title: tr!("All Chats").into(), unread: 0, on: !current }];
+        let mut tabs = vec![FolderTab { title: tr!("All Chats").into(), unread: badge(dialogs, None), on: !current }];
         for folder in &state.list {
-            let unread = dialogs
-                .iter()
-                .filter(|d| d.unread > 0 && !d.muted && in_folder(d, folder))
-                .count();
             tabs.push(FolderTab {
                 title: folder.title.as_str().into(),
-                unread: unread as i32,
+                unread: badge(dialogs, Some(folder)),
                 on: current && folder.id == state.active,
             });
         }
@@ -113,31 +152,52 @@ pub fn refresh_tabs(ui: &AppWindow, dialogs: &[DialogRow]) {
     ui.set_folder_all(is_all());
 }
 
+pub fn start(owner: i64) {
+    STATE.with(|state| *state.borrow_mut() = State {
+        owner, active: load_active(owner), ..State::default()
+    });
+    load();
+}
+
 pub fn load() {
     refresh(false);
 }
 
 fn refresh(open: bool) {
     let Some(ui) = ui() else { return };
-    if ui.get_folders_busy() || (open && ui.get_stage() != "ready") { return; }
+    if tg().is_locked() || (open && ui.get_stage() != "ready") { return; }
     let Some((me, epoch)) = with_app(|app| (app.me_id, app.dialogs_epoch)) else { return };
+    if !STATE.with(|s| s.borrow_mut().request(me, ui.get_folders_busy())) { return; }
     ui.set_folders_busy(true);
     run(async move { chats::folders(tg(), me).await }, move |found| {
         if with_app(|app| (app.me_id, app.dialogs_epoch)) != Some((me, epoch)) { return; }
         let Some(ui) = crate::ui() else { return };
         ui.set_folders_busy(false);
+        if STATE.with(|s| s.borrow().pending) { return refresh(open); }
         let list = match found {
             Ok(list) => list,
             Err(err) => return menus::toast(format::error(&err)),
         };
-        STATE.with(|state| {
+        let index = ui.get_folder_index();
+        let next = STATE.with(|state| {
             let mut state = state.borrow_mut();
+            let edit = state.list.get(index.wrapping_sub(1) as usize)
+                .and_then(|f| Some((f.id, f.revision?)));
             if state.active != 0 && !list.iter().any(|f| f.id == state.active) {
                 state.active = 0;
-                save_active(0);
+                save_active(state.owner, 0);
             }
             state.list = list;
+            editor_index(&state.list, edit)
         });
+        if index > 0 && ui.get_folders_open() {
+            ui.set_folder_index(next);
+            if next < 0 {
+                ui.set_folder_name(Default::default());
+                ui.set_folder_member(false);
+                menus::toast(tr!("Folder changed. Please reopen it."));
+            }
+        }
         with_app(|app| app.refresh_dialogs());
         if open && ui.get_stage() == "ready" {
             ui.set_folder_index(-1);
@@ -147,7 +207,7 @@ fn refresh(open: bool) {
 }
 
 pub fn clear(ui: &AppWindow) {
-    STATE.with(|state| state.borrow_mut().list.clear());
+    STATE.with(|state| *state.borrow_mut() = State::default());
     ui.set_folders_open(false);
     ui.set_folders_busy(false);
     ui.set_folder_index(-1);
@@ -155,6 +215,29 @@ pub fn clear(ui: &AppWindow) {
     ui.set_folder_member(false);
     ui.set_folder_tabs(Default::default());
     ui.set_folder_all(true);
+}
+
+pub(crate) fn pin_target(app: &crate::App, d: &DialogRow) -> Option<PinTarget> {
+    let ui = app.ui.upgrade()?;
+    if ui.get_stage() != "ready" || ui.get_folders_open() { return None; }
+    STATE.with(|s| {
+        let state = s.borrow();
+        if state.owner == 0 || state.owner != app.me_id { return None; }
+        state.pin_target(d, app.filter.is_empty() && !app.show_archive && !ui.get_folders_busy())
+    })
+}
+
+pub(crate) fn pick_pin(peer: i64, target: PinTarget, action: &str) {
+    let Some(Some(session)) = with_app(|app| {
+        (pin_target(app, app.dialog(peer)?) == Some(target)).then_some((app.me_id, app.dialogs_epoch))
+    }) else { return };
+    match target {
+        PinTarget::Global => menus::dialog_action(peer, action),
+        PinTarget::Folder { id, revision, pinned } if action == "folder-pin" => {
+            submit(session, id, revision, FolderChange::Pin { chat: peer, pinned: !pinned });
+        }
+        _ => {}
+    }
 }
 
 fn submit((me, epoch): (i64, u64), id: i32, revision: u64, change: FolderChange) {
@@ -170,7 +253,7 @@ fn submit((me, epoch): (i64, u64), id: i32, revision: u64, change: FolderChange)
             Ok(new_id) => {
                 if id == 0 {
                     STATE.with(|state| state.borrow_mut().active = new_id);
-                    save_active(new_id);
+                    save_active(me, new_id);
                 }
             }
             Err(err) => {
@@ -182,7 +265,10 @@ fn submit((me, epoch): (i64, u64), id: i32, revision: u64, change: FolderChange)
                     "FILTERS_TOO_MUCH" => tr!("Telegram folder limit reached."),
                     _ => format::error(&err),
                 });
-                if err.code != "FILTER_CHANGED" { return; }
+                if err.code != "FILTER_CHANGED" {
+                    if STATE.with(|s| s.borrow().pending) { load(); }
+                    return;
+                }
             }
         }
         ui.set_folders_open(false);
@@ -194,6 +280,7 @@ pub fn wire(window: &AppWindow) {
     window.on_manage_folders(|| refresh(true));
     window.on_edit_folder(|index| {
         let Some(ui) = ui() else { return };
+        if ui.get_stage() != "ready" || !ui.get_folders_open() { return; }
         let edit = STATE.with(|state| {
             let state = state.borrow();
             let folder = state.list.get(index.wrapping_sub(1) as usize);
@@ -211,6 +298,7 @@ pub fn wire(window: &AppWindow) {
     });
     window.on_folder_action(|action, options| {
         let Some(ui) = ui() else { return };
+        if ui.get_stage() != "ready" || !ui.get_folders_open() { return; }
         let Some((session, chat)) = with_app(|app| ((app.me_id, app.dialogs_epoch), app.chat)) else { return };
         let index = ui.get_folder_index();
         let name = ui.get_folder_name().to_string();
@@ -237,13 +325,14 @@ pub fn wire(window: &AppWindow) {
     });
 
     window.on_pick_folder(|index| {
+        if ui().is_none_or(|ui| ui.get_stage() != "ready") { return; }
         let changed = STATE.with(|state| {
             let mut state = state.borrow_mut();
             let id = if index <= 0 { 0 } else { state.list.get(index as usize - 1).map_or(0, |f| f.id) };
             let changed = state.active != id;
             state.active = id;
             if changed {
-                save_active(id);
+                save_active(state.owner, id);
             }
             changed
         });
@@ -275,6 +364,7 @@ mod tests {
             exclude_read: false,
             exclude_archived: true,
             include: vec![7],
+            pinned_count: 0,
             exclude: vec![9],
         }
     }
@@ -295,12 +385,113 @@ mod tests {
             read_outbox: 0,
             read_inbox: 0,
             unread_reactions: 0,
+            mentioned: false,
             muted: false,
             contact: false,
             bot: false,
             presence: None,
             can_post: true,
         }
+    }
+
+    #[test]
+    fn saved_messages_are_contacts_and_bots_are_separate() {
+        let f = folder();
+        assert!(in_folder(&dialog(1, "saved"), &f));
+        assert!(!in_folder(&DialogRow { bot: true, contact: true, ..dialog(1, "user") }, &f));
+    }
+
+    #[test]
+    fn pin_menu_tracks_folder_revision_not_global_pin_or_slot() {
+        let mut state = State { owner: 10, list: vec![folder()], ..State::default() };
+        let mut d = dialog(7, "group");
+        d.pinned = true;
+        assert_eq!(state.pin_target(&d, true), Some(PinTarget::Global));
+        state.active = 2;
+        let target = state.pin_target(&d, true);
+        assert_eq!(target, Some(PinTarget::Folder { id: 2, revision: 1, pinned: false }));
+        assert_eq!(state.pin_target(&d, false), None);
+        state.pending = true;
+        assert_eq!(state.pin_target(&d, true), None);
+        state.pending = false;
+        assert_eq!(state.pin_target(&dialog(9, "group"), true), None);
+        state.list[0].revision = Some(2);
+        assert_ne!(state.pin_target(&d, true), target);
+        state.list[0].pinned_count = 1;
+        d.pinned = false;
+        assert_eq!(state.pin_target(&d, true), Some(PinTarget::Folder { id: 2, revision: 2, pinned: true }));
+        state.list[0].revision = None;
+        assert_eq!(state.pin_target(&d, true), None);
+        state.active = 3;
+        assert_eq!(state.pin_target(&d, true), None);
+    }
+
+    #[test]
+    fn folder_pins_override_main_order_but_includes_do_not() {
+        let mut f = folder();
+        f.include = vec![5, 7, 3];
+        let mut chats = [dialog(3, "group"), dialog(7, "group"), dialog(5, "group"), dialog(1, "group")];
+        chats[0].pinned = true;
+        chats[3].last_date = 90;
+        let mut rows: Vec<_> = chats.iter().collect();
+        for revision in [Some(1), None] {
+            f.revision = revision;
+            f.pinned_count = 2;
+            sort_rows(&mut rows, &f);
+            assert_eq!(rows.iter().map(|d| d.id).collect::<Vec<_>>(), [5, 7, 1, 3]);
+        }
+    }
+
+    #[test]
+    fn badges_count_chats_and_mentions_respect_archive() {
+        let mut f = folder();
+        f.exclude_read = true;
+        let mut chats = [dialog(1, "group"), dialog(2, "group"), dialog(3, "channel")];
+        chats[0].unread = 8;
+        chats[1].muted = true;
+        chats[2].unread = 1;
+        assert!(!in_folder(&chats[1], &f));
+        assert_eq!(badge(&chats, None), 2);
+        assert_eq!(badge(&chats, Some(&f)), 1);
+        chats[1].mentioned = true;
+        assert!(in_folder(&chats[1], &f));
+        assert_eq!(badge(&chats, Some(&f)), 2);
+        chats[1].archived = true;
+        assert!(!in_folder(&chats[1], &f));
+        f.exclude_archived = false;
+        assert!(!in_folder(&chats[1], &f));
+        chats[0].archived = true;
+        assert_eq!(badge(&chats, None), 1);
+    }
+
+    #[test]
+    fn reorder_tracks_edit_by_id_and_revision_not_slot() {
+        let ordinary = folder();
+        let shared = Folder { id: 3, revision: None, ..folder() };
+        let mut list = vec![ordinary, shared];
+        let edit = list[0].revision.map(|rev| (list[0].id, rev));
+        list.swap(0, 1);
+        assert_eq!(editor_index(&list, edit), 2);
+        list[1].revision = Some(2);
+        assert_eq!(editor_index(&list, edit), -1);
+        list[1].revision = None;
+        assert_eq!(editor_index(&list, edit), -1);
+        list.pop();
+        assert_eq!(editor_index(&list, edit), -1);
+    }
+
+    #[test]
+    fn coalesce_remote_updates_and_ignore_locked_or_switched_accounts() {
+        let mut state = State::default();
+        assert!(!state.request(42, false));
+        state.owner = 42;
+        assert!(!state.request(43, false));
+        assert!(state.request(42, false));
+        assert!(!state.request(42, true));
+        assert!(!state.request(42, true));
+        assert!(state.pending);
+        assert!(state.request(42, false));
+        assert!(!state.pending);
     }
 
     #[test]

@@ -88,6 +88,7 @@ struct Inner {
 /// What the chat commands need; cheap to clone out of the lock so network
 /// calls never hold it.
 pub struct Handles {
+    pub(crate) owner: i64,
     pub client: Client,
     pub session: Arc<SqliteSession>,
     pub db: Db,
@@ -199,10 +200,9 @@ impl Telegram {
     pub async fn handles(&self) -> Result<Handles, UiError> {
         let mut inner = self.inner.lock().await;
         let connection = self.connect(&mut inner)?;
-        if connection.me.is_none() {
-            return Err(UiError::new("NOT_AUTHORIZED", "not signed in"));
-        }
+        let me = connection.me.as_ref().ok_or_else(|| UiError::new("NOT_AUTHORIZED", "not signed in"))?;
         Ok(Handles {
+            owner: me.id,
             client: connection.client.clone(),
             session: Arc::clone(&connection.session),
             db: Arc::clone(&connection.db),
@@ -954,6 +954,7 @@ mod tests {
             read_outbox: 0,
             read_inbox: 0,
             unread_reactions: 0,
+            mentioned: false,
             muted: false,
             contact: false,
             bot: false,

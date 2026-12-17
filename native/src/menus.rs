@@ -252,7 +252,7 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
         }
         "read" => act(
             async move { chats::mark_read(tg(), peer).await },
-            move || update(peer, |d| d.unread = 0),
+            move || update(peer, |d| { d.unread = 0; d.mentioned = false; }),
         ),
         "unread" => act(
             async move { actions::mark_unread(tg(), peer, true).await },

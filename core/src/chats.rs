@@ -220,13 +220,7 @@ pub async fn send_message(
     send_text(tg, peer_id, text.trim(), reply_to, false).await
 }
 
-pub async fn send_text(
-    tg: &Telegram,
-    peer_id: i64,
-    text: &str,
-    reply_to: Option<i32>,
-    literal: bool,
-) -> Result<MessageRow, UiError> {
+pub(crate) fn prepare_text(text: &str, literal: bool) -> Result<(String, Vec<tl::enums::MessageEntity>), UiError> {
     if text.trim().is_empty() {
         return Err(UiError::new("MESSAGE_EMPTY", "message is empty"));
     }
@@ -234,15 +228,20 @@ pub async fn send_text(
         return Err(UiError::new("MESSAGE_TOO_LONG", "message is too long"));
     }
 
+    // Bot labels are payloads, not composer markup.
+    Ok(if literal { (text.to_owned(), Vec::new()) } else { crate::markup::parse(text) })
+}
+
+pub async fn send_text(
+    tg: &Telegram,
+    peer_id: i64,
+    text: &str,
+    reply_to: Option<i32>,
+    literal: bool,
+) -> Result<MessageRow, UiError> {
+    let (plain, entities) = prepare_text(text, literal)?;
     let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
-    // **bold**, __italic__, `code`… as typed in Telegram Desktop.
-    let (plain, entities) = if literal {
-        // Bot labels are payloads, not composer markup.
-        (text.to_owned(), Vec::new())
-    } else {
-        crate::markup::parse(text)
-    };
     let message = grammers_client::message::InputMessage::new()
         .text(plain)
         .fmt_entities(entities)
@@ -1022,17 +1021,18 @@ pub fn peer_summary(peer: Option<&Peer>) -> PeerSummary {
 }
 
 fn dialog_row(dialog: &Dialog) -> DialogRow {
-    let (unread, pinned, archived, read_outbox, read_inbox, unread_reactions, muted) = match &dialog.raw {
+    let (unread, pinned, archived, read_outbox, read_inbox, unread_reactions, mentioned, muted) = match &dialog.raw {
         tl::enums::Dialog::Dialog(raw) => (
-            raw.unread_count,
+            raw.unread_count.max(i32::from(raw.unread_mark)),
             raw.pinned,
             raw.folder_id == Some(ARCHIVE_FOLDER),
             raw.read_outbox_max_id,
             raw.read_inbox_max_id,
             raw.unread_reactions_count,
+            raw.unread_mentions_count > 0,
             is_muted(&raw.notify_settings),
         ),
-        _ => (0, false, false, 0, 0, 0, false),
+        _ => (0, false, false, 0, 0, 0, false, false),
     };
     let (contact, bot) = match dialog.peer() {
         Peer::User(user) => match &user.raw {
@@ -1068,6 +1068,7 @@ fn dialog_row(dialog: &Dialog) -> DialogRow {
         read_outbox,
         read_inbox,
         unread_reactions,
+        mentioned,
         muted,
         contact,
         bot,
@@ -1083,6 +1084,7 @@ pub enum FolderChange {
     Create { name: String, categories: [bool; 5], chat: Option<i64> },
     Rename(String),
     Membership { chat: i64, add: bool },
+    Pin { chat: i64, pinned: bool },
     Delete,
 }
 
@@ -1092,11 +1094,12 @@ pub async fn change_folder(
 ) -> Result<i32, UiError> {
     use folder_edit as edit;
     let handles = tg.handles().await?;
-    if handles.client.get_me().await?.id().bare_id() != Some(self_id) {
+    if handles.owner != self_id || tg.is_locked() {
         return Err(UiError::new("FILTER_CHANGED", "Account changed"));
     }
     let input = match &change {
-        FolderChange::Create { chat: Some(chat), .. } | FolderChange::Membership { chat, .. } => {
+        FolderChange::Create { chat: Some(chat), .. }
+        | FolderChange::Membership { chat, .. } | FolderChange::Pin { chat, .. } => {
             Some((&resolve_peer(&handles, *chat).await?).into())
         },
         _ => None,
@@ -1113,6 +1116,10 @@ pub async fn change_folder(
             match other {
                 FolderChange::Delete => None,
                 FolderChange::Rename(name) => Some(edit::rename(f, &name).map_err(invalid)?),
+                FolderChange::Pin { chat, pinned } => Some(edit::pin(
+                    f, input.ok_or_else(|| invalid("PEER_UNKNOWN"))?, pinned,
+                    |p| input_peer_id(p, self_id) == Some(chat),
+                ).map_err(invalid)?),
                 FolderChange::Membership { chat, add } => Some(edit::membership(
                     f, input.ok_or_else(|| invalid("PEER_UNKNOWN"))?, add,
                     |p| input_peer_id(p, self_id) == Some(chat),
@@ -1125,6 +1132,10 @@ pub async fn change_folder(
     let request = tl::functions::messages::UpdateDialogFilter {
         id, filter: filter.map(tl::enums::DialogFilter::Filter),
     };
+    // The account can be locked or switched while resolving peers and reading filters.
+    if tg.is_locked() || !std::sync::Arc::ptr_eq(&handles.session, &tg.handles().await?.session) {
+        return Err(invalid("FILTER_CHANGED"));
+    }
     if !handles.client.invoke(&request).await? {
         return Err(invalid("FILTER_CHANGED"));
     }
@@ -1151,6 +1162,8 @@ pub struct Folder {
     pub exclude_archived: bool,
     /// Chats always in the folder, pinned ones first.
     pub include: Vec<i64>,
+    #[serde(skip)]
+    pub pinned_count: usize,
     pub exclude: Vec<i64>,
 }
 
@@ -1172,6 +1185,9 @@ fn input_peer_id(peer: &tl::enums::InputPeer, self_id: i64) -> Option<i64> {
 /// The user's chat folders, in their order.
 pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError> {
     let handles = tg.handles().await?;
+    if handles.owner != self_id || tg.is_locked() {
+        return Err(UiError::new("FILTER_CHANGED", "Account changed"));
+    }
     let tl::enums::messages::DialogFilters::Filters(found) = handles
         .client
         .invoke(&tl::functions::messages::GetDialogFilters {})
@@ -1187,6 +1203,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
                 let revision = Some(folder_edit::revision(&f));
                 let tl::enums::TextWithEntities::Entities(title) = f.title;
                 let mut include = ids(&f.pinned_peers);
+                let pinned_count = include.len();
                 include.extend(ids(&f.include_peers));
                 Some(Folder {
                     id: f.id,
@@ -1202,12 +1219,14 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
                     exclude_read: f.exclude_read,
                     exclude_archived: f.exclude_archived,
                     include,
+                    pinned_count,
                     exclude: ids(&f.exclude_peers),
                 })
             }
             tl::enums::DialogFilter::Chatlist(f) => {
                 let tl::enums::TextWithEntities::Entities(title) = f.title;
                 let mut include = ids(&f.pinned_peers);
+                let pinned_count = include.len();
                 include.extend(ids(&f.include_peers));
                 Some(Folder {
                     id: f.id,
@@ -1223,6 +1242,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
                     exclude_read: false,
                     exclude_archived: false,
                     include,
+                    pinned_count,
                     exclude: Vec::new(),
                 })
             }

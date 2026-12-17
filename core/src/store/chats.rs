@@ -32,6 +32,9 @@ pub struct DialogRow {
     pub read_inbox: i32,
     /// Reactions to own messages not seen yet.
     pub unread_reactions: i32,
+    /// Live mention state for Telegram filters; not in the shared cache schema.
+    #[serde(skip)]
+    pub mentioned: bool,
     /// Notifications are off for this chat.
     pub muted: bool,
     /// A private chat with someone in the user's contacts.
@@ -495,6 +498,7 @@ pub fn load_dialogs(conn: &Connection) -> rusqlite::Result<Vec<DialogRow>> {
             read_outbox: row.get(10)?,
             read_inbox: 0,
             unread_reactions: row.get(11)?,
+            mentioned: false,
             last_id: row.get(12)?,
             muted: row.get(13)?,
             contact: row.get(14)?,
@@ -697,6 +701,7 @@ mod tests {
             read_outbox: 0,
             read_inbox: 0,
             unread_reactions: 0,
+            mentioned: false,
             muted: false,
             contact: false,
             bot: false,

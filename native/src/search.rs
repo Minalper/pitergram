@@ -494,6 +494,7 @@ fn stranger_row(id: i64, kind: &str, title: &str, photo_id: Option<String>) -> D
         read_outbox: 0,
         read_inbox: 0,
         unread_reactions: 0,
+        mentioned: false,
         muted: false,
         contact: false,
         bot: false,

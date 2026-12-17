@@ -19,6 +19,7 @@ pub mod proxy;
 mod proxy_http;
 mod proxy_mt;
 mod proxy_ws;
+pub mod scheduled;
 pub mod service;
 pub mod store;
 pub mod stories;

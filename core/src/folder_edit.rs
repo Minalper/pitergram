@@ -91,6 +91,31 @@ pub(super) fn rename(mut f: DialogFilter, name: &str) -> Result<DialogFilter, &'
     Ok(f)
 }
 
+pub(super) fn pin(
+    mut f: DialogFilter,
+    peer: InputPeer,
+    pinned: bool,
+    matches: impl Fn(&InputPeer) -> bool,
+) -> Result<DialogFilter, &'static str> {
+    if !matches(&peer)
+        || f.pinned_peers.iter().any(&matches) == pinned
+        || f.exclude_peers.iter().any(&matches)
+    {
+        return Err("FILTER_CHANGED");
+    }
+    if pinned {
+        f.include_peers.retain(|p| !matches(p));
+        f.pinned_peers.insert(0, peer);
+    } else {
+        f.pinned_peers.retain(|p| !matches(p));
+        // A pin can be the only reason the chat is in the folder.
+        if !f.include_peers.iter().any(matches) {
+            f.include_peers.push(peer);
+        }
+    }
+    validate(f)
+}
+
 pub(super) fn membership(
     mut f: DialogFilter,
     peer: InputPeer,
@@ -156,6 +181,27 @@ mod tests {
             title("New").unwrap()
         );
         assert!(membership(plain, peer.clone(), false, mine).is_err());
+    }
+    #[test]
+    fn folder_pin_moves_only_the_target_and_unpin_keeps_membership() {
+        let chat = |chat_id| InputPeer::Chat(tl::types::InputPeerChat { chat_id });
+        let mine = |p: &InputPeer| p == &InputPeer::PeerSelf;
+        let mut f = create(&[], "Work", [true; 5], None).unwrap();
+        f.exclude_read = true;
+        f.exclude_peers = vec![chat(9)];
+        f.pinned_peers = vec![chat(1), chat(2)];
+        f.include_peers = vec![chat(3), InputPeer::PeerSelf];
+        let pinned = pin(f.clone(), InputPeer::PeerSelf, true, mine).unwrap();
+        assert_eq!(pinned.pinned_peers, [InputPeer::PeerSelf, chat(1), chat(2)]);
+        assert_eq!(pinned.include_peers, [chat(3)]);
+        assert!(pin(pinned.clone(), InputPeer::PeerSelf, true, mine).is_err());
+        assert_eq!(pin(pinned, InputPeer::PeerSelf, false, mine).unwrap(), f);
+        f.include_peers.pop();
+        assert!(pin(f.clone(), chat(8), true, mine).is_err());
+        assert!(pin(f.clone(), InputPeer::PeerSelf, false, mine).is_err());
+        assert!(pin(f.clone(), InputPeer::PeerSelf, true, mine).is_ok());
+        f.exclude_peers.push(InputPeer::PeerSelf);
+        assert!(pin(f, InputPeer::PeerSelf, true, mine).is_err());
     }
     #[test]
     fn create_skips_shared_ids_and_rejects_empty() {

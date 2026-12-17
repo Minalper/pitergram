@@ -37,6 +37,7 @@ mod phone;
 mod profile;
 mod proxy;
 mod reactions;
+mod scheduled;
 mod search;
 mod select;
 #[cfg(any(windows, target_os = "macos"))]
@@ -461,6 +462,7 @@ fn main() {
     phone::wire(&ui);
     signin::wire(&ui);
     messages::wire(&ui);
+    scheduled::wire(&ui);
     search::wire(&ui);
     sending::wire(&ui);
     #[cfg(any(windows, target_os = "macos"))]
@@ -620,6 +622,7 @@ pub(crate) fn relabel() {
 }
 
 fn clear_account_modals(ui: &AppWindow) {
+    scheduled::clear(ui);
     proxy::clear(ui);
     ui.set_accounts_open(false);
     folders::clear(ui);
@@ -792,7 +795,7 @@ fn show_state(result: Result<UiState, UiError>) {
             if ui.get_stage() != "ready" {
                 tg().ui.attach(Box::new(WindowSink));
                 load_dialogs();
-                folders::load();
+                folders::start(me.id);
             }
             "ready"
         }
@@ -1249,7 +1252,7 @@ pub(crate) fn navigate_chat_soon(forward: bool) {
 
 fn navigate_chat(forward: bool) {
     if let Some(ui) = ui() {
-        if ui.get_stage() != "ready" {
+        if ui.get_stage() != "ready" || ui.get_schedule_open() {
             return;
         }
         if ui.get_viewer_open() {
@@ -1434,6 +1437,7 @@ fn mark_read(peer: i64) {
             with_app(|app| {
                 if let Some(dialog) = app.dialogs.iter_mut().find(|d| d.id == peer) {
                     dialog.unread = 0;
+                    dialog.mentioned = false;
                     dialog.read_inbox = dialog.last_id;
                 }
                 app.refresh_dialogs();
@@ -1572,7 +1576,7 @@ impl App {
             if let Some(index) = self.shown.iter().position(|p| *p == peer)
                 && let Some(d) = self.dialog(peer)
             {
-                self.dialog_model.set_row_data(index, self.dialog_item(d));
+                self.dialog_model.set_row_data(index, self.list_item(d));
             }
             if self.chat == Some(peer)
                 && let Some(ui) = self.ui.upgrade()
@@ -1706,11 +1710,23 @@ impl App {
         ui.set_chat_muted(dialog.is_some_and(|d| d.muted));
     }
 
+    fn list_item(&self, d: &DialogRow) -> DialogItem {
+        let mut item = self.dialog_item(d);
+        if self.filter.is_empty() && !self.show_archive {
+            folders::with_active(|folder| {
+                if let Some(f) = folder {
+                    item.pinned = f.include[..f.pinned_count].contains(&d.id);
+                }
+            });
+        }
+        item
+    }
+
     fn refresh_dialogs(&mut self) {
         let needle = &self.filter;
         let archived = self.dialogs.iter().filter(|d| d.archived).count();
         // The archive opens as its own list; search looks everywhere.
-        let rows: Vec<&DialogRow> = self
+        let mut rows: Vec<&DialogRow> = self
             .dialogs
             .iter()
             .filter(|d| match (needle.is_empty(), self.show_archive) {
@@ -1722,8 +1738,15 @@ impl App {
             // Search shows the first 30 chats, as the WebView build does.
             .take(if needle.is_empty() { usize::MAX } else { 30 })
             .collect();
+        if needle.is_empty() && !self.show_archive {
+            folders::with_active(|folder| {
+                if let Some(f) = folder {
+                    folders::sort_rows(&mut rows, f);
+                }
+            });
+        }
         self.shown = rows.iter().map(|d| d.id).collect();
-        let items: Vec<DialogItem> = rows.into_iter().map(|d| self.dialog_item(d)).collect();
+        let items: Vec<DialogItem> = rows.into_iter().map(|d| self.list_item(d)).collect();
         self.dialog_model.set_vec(items);
         if let Some(ui) = self.ui.upgrade() {
             self.show_chat_rights(&ui);
@@ -2033,6 +2056,7 @@ impl App {
     fn apply_events(&mut self, events: Vec<UiEvent>) {
         let mut read_now = None;
         let mut reconnected = false;
+        let mut folders_changed = false;
         for event in events {
             match event {
                 #[cfg(windows)]
@@ -2067,7 +2091,7 @@ impl App {
                         }
                     }
                 }
-                UiEvent::Message { message, peer } => {
+                UiEvent::Message { message, peer, mentioned } => {
                     self.last_sync = std::time::Instant::now();
                     if let Some(sender) = message.sender_id {
                         self.typing.remove(message.peer_id, sender);
@@ -2086,6 +2110,7 @@ impl App {
                             dialog.last_id = message.id;
                             if !message.outgoing && !open {
                                 dialog.unread += 1;
+                                dialog.mentioned |= mentioned;
                             }
                         }
                         None => self.dialogs.push(DialogRow {
@@ -2104,6 +2129,7 @@ impl App {
                             read_outbox: 0,
                             read_inbox: 0,
                             unread_reactions: 0,
+                            mentioned: mentioned && !message.outgoing && !open,
                             muted: false,
                             contact: false,
                             bot: false,
@@ -2158,6 +2184,7 @@ impl App {
                 UiEvent::ReadInbox { peer_id, unread } => {
                     if let Some(dialog) = self.dialogs.iter_mut().find(|d| d.id == peer_id) {
                         dialog.unread = unread;
+                        if unread == 0 { dialog.mentioned = false; }
                     }
                 }
                 UiEvent::UnreadMark { peer_id, unread } => {
@@ -2185,6 +2212,7 @@ impl App {
                     }
                 }
                 UiEvent::Upload { token, bytes } => sending::progress(&token, bytes),
+                UiEvent::FoldersChanged => folders_changed = true,
                 UiEvent::Connection { online } => {
                     if !self.online && online {
                         reconnected = true;
@@ -2201,6 +2229,9 @@ impl App {
         self.refresh_dialogs();
         if let Some(peer) = read_now {
             mark_read(peer);
+        }
+        if reconnected || folders_changed {
+            slint::Timer::single_shot(Duration::ZERO, folders::load);
         }
         if reconnected {
             slint::Timer::single_shot(Duration::ZERO, sync_after_idle);

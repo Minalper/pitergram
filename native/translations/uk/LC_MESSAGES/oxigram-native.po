@@ -1783,6 +1783,12 @@ msgstr "Копіювати: {}"
 msgid "Open"
 msgstr "Відкрити"
 
+msgid "Pin in folder"
+msgstr "Закріпити в папці"
+
+msgid "Unpin from folder"
+msgstr "Відкріпити в папці"
+
 msgid "Unpin locally"
 msgstr "Відкріпити локально"
 
@@ -2466,3 +2472,60 @@ msgstr "Посилання"
 
 msgid "Voice"
 msgstr "Голосові"
+
+msgid "Scheduled messages"
+msgstr "Заплановані повідомлення"
+
+msgid "Type a message in the chat to schedule it."
+msgstr "Щоб запланувати повідомлення, введіть його в чаті."
+
+msgid "Local time · YYYY-MM-DD HH:MM"
+msgstr "Місцевий час · РРРР-ММ-ДД ГГ:ХХ"
+
+msgid "+15 min"
+msgstr "+15 хв"
+
+msgid "+1 h"
+msgstr "+1 год"
+
+msgid "Schedule"
+msgstr "Запланувати"
+
+msgid "No scheduled messages"
+msgstr "Немає запланованих повідомлень"
+
+msgid "Send now"
+msgstr "Надіслати зараз"
+
+msgid "Refresh"
+msgstr "Оновити"
+
+msgid "Draft or reply changed. Reopen scheduled messages."
+msgstr "Чернетка або відповідь змінилася. Знову відкрийте заплановані повідомлення."
+
+msgid "Message changed or missing. Refresh scheduled messages."
+msgstr "Повідомлення змінено або видалено. Оновіть список запланованих повідомлень."
+
+msgid "Enter a valid, unambiguous local date and time."
+msgstr "Укажіть правильні місцеві дату й час без неоднозначності під час переведення годинника."
+
+msgid "Choose a time at least one minute ahead."
+msgstr "Виберіть час не раніше ніж за хвилину."
+
+msgid "Send this message now?"
+msgstr "Надіслати це повідомлення зараз?"
+
+msgid "Cancel this scheduled message?"
+msgstr "Скасувати надсилання цього повідомлення?"
+
+msgid "Cancel message"
+msgstr "Скасувати надсилання"
+
+msgid "Not confirmed. Refresh before retrying."
+msgstr "Немає підтвердження. Оновіть список перед повторною спробою."
+
+msgid "When online"
+msgstr "Коли буде в мережі"
+
+msgid "Media"
+msgstr "Медіа"

@@ -148,6 +148,7 @@ fn pick(index: usize) {
                     read_outbox: 0,
                     read_inbox: 0,
                     unread_reactions: 0,
+                    mentioned: false,
                     muted: false,
                     contact: true,
                     bot: false,

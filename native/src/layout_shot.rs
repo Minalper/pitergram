@@ -58,12 +58,22 @@ fn lock_clears_folder_editor_and_delete_confirmation() {
     ui.set_proxy_user("user".into());
     ui.set_proxy_pass("password".into());
     ui.set_proxy_secret("secret".into());
+    ui.set_schedule_open(true);
+    ui.set_schedule_draft("Private".into());
+    ui.set_schedule_uncertain(false);
+    ui.set_schedule_date("2030-06-01 12:30".into());
+    ui.set_schedule_rows(ModelRc::new(VecModel::from(vec![crate::ScheduledRow {
+        preview: "Private".into(), ..Default::default()
+    }])));
     crate::clear_account_modals(&ui);
     ui.set_stage("locked".into());
     assert!(!ui.get_proxy_open() && !ui.get_proxy_busy());
     assert!(ui.get_proxy_host().is_empty() && ui.get_proxy_user().is_empty());
     assert!(ui.get_proxy_pass().is_empty() && ui.get_proxy_secret().is_empty());
     assert!(!ui.get_accounts_open());
+    assert!(!ui.get_schedule_open() && ui.get_schedule_date().is_empty());
+    assert!(ui.get_schedule_draft().is_empty() && ui.get_schedule_uncertain());
+    assert_eq!(slint::Model::row_count(&ui.get_schedule_rows()), 0);
     assert!(!ui.get_folders_open() && !ui.get_folders_busy() && !ui.get_confirm_open());
     assert_eq!(ui.get_folder_index(), -1);
     assert!(ui.get_folder_name().is_empty() && ui.get_confirm_text().is_empty());
@@ -222,6 +232,39 @@ fn layout_shot() {
     ui.set_folder_index(0);
     save(&window, 1100, 800, &dir.join("shot-folders.png"));
     ui.set_folders_open(false);
+    assert_eq!(ui.get_folder_rail_width(), 0.0);
+    let tabs = ["Все чаты", "Работа", "Семья", "Новости", "Мои любимые каналы", "Общая", "Боты", "Игры", "Чтение", "Дизайн", "Заказы", "Хобби"];
+    ui.set_folder_tabs(ModelRc::new(VecModel::from(tabs.iter().enumerate().map(|(i, title)| crate::FolderTab {
+        title: (*title).into(), unread: if i == 2 { 1234 } else { i as i32 }, on: i == 1,
+    }).collect::<Vec<_>>())));
+    assert!(ui.get_folder_rail_width() > 0.0);
+    let picked = Rc::new(std::cell::Cell::new(-1));
+    let clicked = picked.clone();
+    ui.on_pick_folder(move |index| clicked.set(index));
+    for (w, h) in [(1100, 800), (640, 480)] {
+        window.set_size(slint::PhysicalSize::new(w,h));
+        save(&window, w, h, &dir.join(format!("shot-rail-{w}.png")));
+        let position = slint::LogicalPosition::new(32.0, 100.0);
+        let button = slint::platform::PointerEventButton::Left;
+        use slint::platform::WindowEvent;
+        picked.set(-1);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(picked.get(), 1);
+        if w == 640 {
+            window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -380.0 });
+            slint::platform::update_timers_and_animations();
+            save(&window, w, h, &dir.join("shot-rail-bottom.png"));
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert!(picked.get() > 1, "wheel must scroll folders");
+        }
+    }
+    ui.set_stage("locked".into());
+    assert_eq!(ui.get_folder_rail_width(), 0.0);
+    ui.set_folder_tabs(Default::default());
+    ui.set_stage("ready".into());
+    window.set_size(slint::PhysicalSize::new(1100,800));
     let feed: Vec<crate::MessageItem> = (1..=18).map(|id| {
         let outgoing = id % 2 == 0;
         crate::MessageItem {
@@ -261,6 +304,37 @@ fn layout_shot() {
     ui.set_menu_reactions(ModelRc::new(VecModel::from(
         "👍 ❤ 🔥 🤣 😱 😢 🙏 👎 🥰 👏 😁 🤔 🤯 🤬 🎉".split_whitespace().map(slint::SharedString::from).collect::<Vec<_>>()
     )));
+    window.set_size(slint::PhysicalSize::new(640, 540));
+    let opened = Rc::new(std::cell::Cell::new(false));
+    let clicked = opened.clone();
+    ui.on_open_schedule(move || clicked.set(true));
+    ui.invoke_set_composer(Default::default());
+    save(&window, 640, 540, &dir.join("shot-clock.png"));
+    let position = slint::LogicalPosition::new(577.0, 512.0);
+    let button = slint::platform::PointerEventButton::Left;
+    window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+    assert!(opened.get());
+    ui.invoke_set_composer("**Напомнить** о встрече".into());
+    ui.set_schedule_draft(ui.get_composer_text());
+    ui.set_schedule_uncertain(false);
+    ui.set_schedule_date("2030-06-01 12:30".into());
+    ui.set_schedule_rows(ModelRc::new(VecModel::from(vec![crate::ScheduledRow {
+        id: 1, date: "2030-06-01 09:30".into(), preview: "Встреча в кафе".into(),
+    }])));
+    ui.set_schedule_open(true);
+    assert!(ui.get_schedule_visible());
+    save(&window, 640, 540, &dir.join("shot-scheduled.png"));
+    ui.set_stage("locked".into());
+    assert!(!ui.get_schedule_visible());
+    ui.set_schedule_open(false);
+    ui.set_schedule_draft(Default::default());
+    ui.set_schedule_uncertain(true);
+    ui.set_schedule_rows(Default::default());
+    ui.set_schedule_date(Default::default());
+    ui.invoke_set_composer(Default::default());
+    ui.set_stage("ready".into());
+    window.set_size(slint::PhysicalSize::new(1100, 800));
     ui.set_menu_x(500.0);
     ui.set_menu_y(360.0);
     ui.set_menu_open(true);

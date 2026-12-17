@@ -1783,6 +1783,12 @@ msgstr "Копировать: {}"
 msgid "Open"
 msgstr "Открыть"
 
+msgid "Pin in folder"
+msgstr "Закрепить в папке"
+
+msgid "Unpin from folder"
+msgstr "Открепить в папке"
+
 msgid "Unpin locally"
 msgstr "Открепить локально"
 
@@ -2466,3 +2472,60 @@ msgstr "Ссылки"
 
 msgid "Voice"
 msgstr "Голосовые"
+
+msgid "Scheduled messages"
+msgstr "Отложенные сообщения"
+
+msgid "Type a message in the chat to schedule it."
+msgstr "Чтобы отложить сообщение, введите его в чате."
+
+msgid "Local time · YYYY-MM-DD HH:MM"
+msgstr "Местное время · ГГГГ-ММ-ДД ЧЧ:ММ"
+
+msgid "+15 min"
+msgstr "+15 мин"
+
+msgid "+1 h"
+msgstr "+1 ч"
+
+msgid "Schedule"
+msgstr "Отложить"
+
+msgid "No scheduled messages"
+msgstr "Нет отложенных сообщений"
+
+msgid "Send now"
+msgstr "Отправить сейчас"
+
+msgid "Refresh"
+msgstr "Обновить"
+
+msgid "Draft or reply changed. Reopen scheduled messages."
+msgstr "Черновик или ответ изменился. Откройте отложенные сообщения заново."
+
+msgid "Message changed or missing. Refresh scheduled messages."
+msgstr "Сообщение изменено или удалено. Обновите список отложенных сообщений."
+
+msgid "Enter a valid, unambiguous local date and time."
+msgstr "Укажите корректные местные дату и время без неоднозначности при переводе часов."
+
+msgid "Choose a time at least one minute ahead."
+msgstr "Выберите время не раньше чем через минуту."
+
+msgid "Send this message now?"
+msgstr "Отправить это сообщение сейчас?"
+
+msgid "Cancel this scheduled message?"
+msgstr "Отменить отправку этого сообщения?"
+
+msgid "Cancel message"
+msgstr "Отменить отправку"
+
+msgid "Not confirmed. Refresh before retrying."
+msgstr "Нет подтверждения. Обновите список перед повторной попыткой."
+
+msgid "When online"
+msgstr "Когда будет в сети"
+
+msgid "Media"
+msgstr "Медиа"

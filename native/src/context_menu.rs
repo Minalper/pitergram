@@ -3,6 +3,7 @@
 use slint::{ModelRc, VecModel};
 
 use crate::{AppWindow, MenuEntry, menus, messages, with_app};
+use crate::folders::{self, PinTarget};
 use oxigram_core::tr;
 
 // 24x24 stroke icons, the same paths as the web client's context menu.
@@ -33,7 +34,7 @@ const UNMUTE: &str = "M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9
 #[derive(Clone, Copy)]
 pub(crate) enum MenuTarget {
     /// A chat in the list, by peer ID.
-    Dialog(i64),
+    Dialog(i64, Option<PinTarget>),
     /// A message of the open chat.
     Message(i32),
     /// The picture open in the viewer, by message ID.
@@ -60,6 +61,14 @@ impl crate::App {
         self.pending_reactions.clear();
         self.menu_target = None;
         if let Some(ui) = self.ui.upgrade() {
+            if ui.get_schedule_open() {
+                if ui.get_confirm_open() {
+                    self.pending = None;
+                    ui.set_confirm_open(false);
+                    ui.set_confirm_text(Default::default());
+                }
+                crate::scheduled::clear(&ui);
+            }
             ui.set_menu_open(false);
             ui.set_menu_expanded(false);
             ui.set_menu_items(ModelRc::default());
@@ -93,26 +102,29 @@ pub fn wire(ui: &AppWindow) {
     ui.on_dialog_menu(|index, x, y| {
         let found = with_app(|app| {
             let peer = app.shown.get(index as usize).copied()?;
-            Some((app.dialog(peer)?.clone(), app.local_pins.contains(&peer)))
+            let d = app.dialog(peer)?;
+            Some((d.clone(), app.local_pins.contains(&peer), folders::pin_target(app, d)))
         })
         .flatten();
-        let Some((d, local)) = found else { return };
-        let mut items = vec![
-            entry("open", &tr!("Open"), OPEN),
-            if local {
-                entry("unpin-local", &tr!("Unpin locally"), UNPIN)
-            } else if d.pinned {
-                entry("unpin", &tr!("Unpin"), UNPIN)
-            } else {
-                entry("pin", &tr!("Pin"), PIN)
-            },
+        let Some((d, local, pin)) = found else { return };
+        let mut items = vec![entry("open", &tr!("Open"), OPEN)];
+        if let Some(target) = pin {
+            items.push(match target {
+                PinTarget::Folder { pinned: true, .. } => entry("folder-pin", &tr!("Unpin from folder"), UNPIN),
+                PinTarget::Folder { .. } => entry("folder-pin", &tr!("Pin in folder"), PIN),
+                PinTarget::Global if local => entry("unpin-local", &tr!("Unpin locally"), UNPIN),
+                PinTarget::Global if d.pinned => entry("unpin", &tr!("Unpin"), UNPIN),
+                PinTarget::Global => entry("pin", &tr!("Pin"), PIN),
+            });
+        }
+        items.extend([
             if d.unread > 0 {
                 entry("read", &tr!("Mark as Read"), READ)
             } else {
                 entry("unread", &tr!("Mark as Unread"), UNREAD)
             },
             if d.archived { entry("archive", &tr!("Unarchive"), UNARCHIVE) } else { entry("archive", &tr!("Archive"), ARCHIVE) },
-        ];
+        ]);
         if d.kind != "saved" {
             items.push(if d.muted {
                 entry("mute", &tr!("Unmute"), UNMUTE)
@@ -129,7 +141,7 @@ pub fn wire(ui: &AppWindow) {
             "channel" => danger("delete", &tr!("Leave Channel"), LEAVE),
             _ => danger("delete", &tr!("Delete Chat"), DELETE),
         });
-        show(items, MenuTarget::Dialog(d.id), x, y);
+        show(items, MenuTarget::Dialog(d.id, pin), x, y);
     });
 
     ui.on_message_menu(|id, x, y| {
@@ -186,7 +198,12 @@ pub fn wire(ui: &AppWindow) {
     ui.on_menu_pick(|id| {
         let target = with_app(|app| app.menu_target.take()).flatten();
         match target {
-            Some(MenuTarget::Dialog(peer)) => menus::dialog_action(peer, id.as_str()),
+            Some(MenuTarget::Dialog(peer, pin)) => match id.as_str() {
+                "folder-pin" | "pin" | "unpin" | "unpin-local" => {
+                    if let Some(target) = pin { folders::pick_pin(peer, target, id.as_str()); }
+                }
+                action => menus::dialog_action(peer, action),
+            },
             Some(MenuTarget::Message(message)) if id == "copy-image" => crate::pictures::copy_message_image(message),
             Some(MenuTarget::Message(message)) if id == "choose" => crate::select::start(message),
             Some(MenuTarget::Message(message)) if id.starts_with("file-") => crate::files::menu_action(message, id.as_str()),

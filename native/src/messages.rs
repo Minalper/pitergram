@@ -267,12 +267,25 @@ pub(crate) fn run_send<T: Send + 'static>(
     });
 }
 
+pub(crate) fn can_restore(compose: Compose, text: &str) -> bool {
+    compose == Compose::None && text.is_empty()
+}
+
+fn defer_draft(peer: i64, draft: &str) {
+    if crate::drafts::get(peer).is_empty() {
+        crate::drafts::set(peer, draft);
+    }
+}
+
 fn send_text(text: SharedString) {
+    if ui().is_some_and(|window| window.get_schedule_open()) {
+        return;
+    }
     let text = text.to_string();
     if text.trim().is_empty() {
         return;
     }
-    let Some(Some((peer, compose, thread))) = with_app(|app| app.chat.map(|peer| (peer, app.compose, app.thread))) else {
+    let Some((owner, Some(peer), compose, thread)) = with_app(|app| (app.me_id, app.chat, app.compose, app.thread)) else {
         return;
     };
     if let Some(ui) = ui() {
@@ -286,14 +299,26 @@ fn send_text(text: SharedString) {
     with_app(|app| app.compose = Compose::None);
     let draft = text.clone();
     let failed = move |app: &mut App, err: &oxigram_core::error::UiError| {
+        if app.me_id != owner || tg().is_locked() {
+            return;
+        }
         app.chat_error(err);
         if app.chat == Some(peer) {
-            if let Some(ui) = app.ui.upgrade() {
-                ui.invoke_set_composer(draft.into());
+            if let Some(ui) = app.ui.upgrade()
+                && app.thread == thread
+                && can_restore(app.compose, &ui.get_composer_text())
+            {
+                if !ui.get_schedule_open() {
+                    ui.invoke_set_composer(draft.into());
+                } else if thread.is_none() {
+                    defer_draft(peer, &draft);
+                } else if ui.get_schedule_draft().is_empty() {
+                    // Thread text belongs only in this composer, never in the peer-wide draft.
+                    ui.invoke_set_composer(draft.into());
+                }
             }
-        } else {
-            // Another chat is open now: the text goes back to its own draft.
-            crate::drafts::set(peer, &draft);
+        } else if thread.is_none() {
+            defer_draft(peer, &draft);
         }
     };
     match compose {
@@ -423,6 +448,22 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_failure_keeps_new_composer() {
+        assert!(can_restore(Compose::None, ""));
+        assert!(!can_restore(Compose::None, "new draft"));
+        assert!(!can_restore(Compose::Reply(3), ""));
+        assert!(!can_restore(Compose::Edit(4), ""));
+    }
+
+    #[test]
+    fn deferred_failure_keeps_first_unsent_draft() {
+        defer_draft(7, "unsent");
+        defer_draft(7, "older failure");
+        assert_eq!(crate::drafts::get(7), "unsent");
+        crate::drafts::set(7, "");
+    }
 
     fn entity(kind: &str, offset: i32, length: i32) -> Entity {
         Entity { kind: kind.into(), offset, length, target: None }

@@ -31,6 +31,7 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UiEvent {
+    FoldersChanged,
     #[cfg(windows)]
     Voice {
         id: i64,
@@ -43,6 +44,8 @@ pub enum UiEvent {
     /// A message was sent or received in `message.peer_id`.
     Message {
         message: MessageRow,
+        #[serde(skip)]
+        mentioned: bool,
         /// Enough to show a chat that is not in the list yet.
         peer: PeerSummary,
     },
@@ -334,7 +337,7 @@ async fn stream_events(client: Client, receiver: mpsc::Receiver<UpdatesLike>, db
 
 fn notify_new(ui: &UiSink, db: &Db, events: &[UiEvent]) {
     for event in events {
-        if let UiEvent::Message { message, peer } = event {
+        if let UiEvent::Message { message, peer, .. } = event {
             ui.notify(db, message, peer, &message.sender_name);
         }
     }
@@ -371,7 +374,7 @@ fn apply(db: &Db, ui: &UiSink, update: Update) -> Option<UiEvent> {
             let row = chats::message_row(&message, peer_id);
             let peer = chats::peer_summary(message.peer());
             store(db, |conn| cache::save_messages(conn, std::slice::from_ref(&row)));
-            Some(UiEvent::Message { message: row, peer })
+            Some(UiEvent::Message { message: row, peer, mentioned: message.mentioned() })
         }
         Update::MessageEdited(message) => {
             let peer_id = chats::dialog_id(message.peer_id());
@@ -393,10 +396,24 @@ fn apply(db: &Db, ui: &UiSink, update: Update) -> Option<UiEvent> {
     }
 }
 
+#[test]
+fn filter_changes_invalidate_the_folder_list() {
+    use tl::enums::Update as U;
+    let db = Arc::new(Mutex::new(rusqlite::Connection::open_in_memory().unwrap()));
+    for update in [
+        U::DialogFilter(tl::types::UpdateDialogFilter { id: 2, filter: None }),
+        U::DialogFilterOrder(tl::types::UpdateDialogFilterOrder { order: vec![3, 2] }),
+        U::DialogFilters,
+    ] {
+        assert!(matches!(raw_event(&db, &UiSink::default(), update), Some(UiEvent::FoldersChanged)));
+    }
+}
+
 /// Updates grammers has no wrapper for yet.
 fn raw_event(db: &Db, ui: &UiSink, update: tl::enums::Update) -> Option<UiEvent> {
     use tl::enums::Update as U;
     match update {
+        U::DialogFilter(_) | U::DialogFilters | U::DialogFilterOrder(_) => Some(UiEvent::FoldersChanged),
         #[cfg(windows)]
         U::PhoneCallSignalingData(signal) => {
             if (1..=65536).contains(&signal.data.len()) {
