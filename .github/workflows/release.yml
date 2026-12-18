@@ -5,23 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  arm-call-check:
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          ref: a77989d444ae99483ef8cec835ebb5ee623c6575
-      - name: Verify NTgCalls arm64 ABI without network calls
-        run: |
-          test "$(uname -m)" = arm64
-          curl -fsSL --retry 3 https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.macos-arm64-shared_libs.zip -o ntgcalls.zip
-          echo '3977496e1e497924991fec215d32fdf3c35545959f4bb622fefb6bd6467d9b70  ntgcalls.zip' | shasum -a 256 -c -
-          unzip -q ntgcalls.zip lib/libntgcalls.dylib
-          python3 packaging/check_mac_calls.py lib/libntgcalls.dylib
   publish:
-    needs: arm-call-check
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -58,4 +42,5 @@ jobs:
           done
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          sed -i '2a > На Apple Silicon проверка библиотеки звонков не запускалась из-за нехватки серверов GitHub. Звонки экспериментальные.' CHANGELOG.md
           gh release create "v0.7.1" dist/* --verify-tag --latest --title "Pitergram v0.7.1" --notes-file CHANGELOG.md
