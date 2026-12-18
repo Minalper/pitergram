@@ -1,0 +1,22 @@
+name: Experimental Apple Silicon calls
+on:
+  push:
+    tags: ['v*', 'macos-*-beta.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm-call-check:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify NTgCalls arm64 ABI without network calls
+        run: |
+          test "$(uname -m)" = arm64
+          curl -fsSL --retry 3 https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.macos-arm64-shared_libs.zip -o ntgcalls.zip
+          echo '3977496e1e497924991fec215d32fdf3c35545959f4bb622fefb6bd6467d9b70  ntgcalls.zip' | shasum -a 256 -c -
+          unzip -q ntgcalls.zip lib/libntgcalls.dylib
+          python3 packaging/check_mac_calls.py lib/libntgcalls.dylib
