@@ -14,7 +14,7 @@ mod audio;
 mod autostart;
 mod bot_commands;
 mod buttons;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 mod call_panel;
 mod chat_password;
 mod contacts;
@@ -28,6 +28,7 @@ mod profile_tools;
 mod network_audit;
 #[cfg(feature = "plugins")]
 mod plugins;
+mod phrases;
 mod polls;
 
 mod countries;
@@ -502,9 +503,10 @@ fn main() {
     group_admin::wire(&ui);
     profile_tools::wire(&ui);
     jokes::wire(&ui);
+    phrases::wire(&ui);
     polls::wire(&ui);
     network_audit::wire(&ui);
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     call_panel::wire(&ui);
     #[cfg(feature = "plugins")]
     plugins::wire(&ui);
@@ -694,6 +696,7 @@ fn clear_account_modals(ui: &AppWindow) {
     group_admin::clear(ui);
     profile_tools::clear(ui);
     jokes::clear(ui);
+    phrases::clear(ui);
     polls::clear(ui);
     scheduled::clear(ui);
     proxy::clear(ui);
@@ -757,7 +760,7 @@ fn forget_view() {
             app.filter.clear();
             ui.invoke_clear_dialog_filter();
             ui.set_pinned_text(SharedString::new());
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
             {
                 call_panel::ring(false);
                 ui.set_voice_time(call_panel::update(0, false));
@@ -922,6 +925,7 @@ fn show_loaded(state: UiState) {
                 tg().ui.attach(Box::new(WindowSink(with_app(|a| a.dialogs_epoch).unwrap())));
                 load_dialogs();
                 folders::start(me.id);
+                phrases::load(&ui, me.id);
                 space::start(me.id);
             }
             "ready"
@@ -942,7 +946,7 @@ fn show_loaded(state: UiState) {
 // ---- Dialog list ---------------------------------------------------------
 
 fn wire_main(ui: &AppWindow) {
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     {
         ui.on_voice_tick(|id| call_panel::update(id.parse().unwrap_or_default(), false));
         ui.on_voice_dial(|| {
@@ -1527,7 +1531,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             ui.set_chat_title(title.into());
             ui.set_chat_saved(saved);
             ui.set_voice_available(
-                cfg!(windows) && peer > 0 && peer != app.me_id && app.chat_kind() == "user",
+                oxigram_core::voice_supported() && peer > 0 && peer != app.me_id && app.chat_kind() == "user",
             );
             ui.set_chat_color(format::avatar_color(peer));
             app.show_chat_photo(&ui);
@@ -2176,6 +2180,8 @@ impl App {
         MessageItem {
             id: m.id,
             is_poll: m.kind == "poll",
+            poll_question: m.poll.as_ref().map(|p| p.question.as_str()).unwrap_or_default().into(),
+            poll_choices: polls::inline(m),
             multiline: text.contains('\n'),
             text: text.into(),
             media: label.into(),
@@ -2382,7 +2388,7 @@ impl App {
         let mut folders_changed = false;
         for event in events {
             match event {
-                #[cfg(windows)]
+                #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 UiEvent::Voice {
                     id,
                     user,

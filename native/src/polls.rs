@@ -31,6 +31,24 @@ pub fn clear(w: &AppWindow) {
     w.set_poll_choices(Default::default());
 }
 
+pub fn inline(m: &crate::MessageRow) -> ModelRc<PollChoice> {
+    let Some(poll) = &m.poll else {
+        return ModelRc::default();
+    };
+    let rows = poll
+        .choices
+        .iter()
+        .map(|c| PollChoice {
+            label: match poll.percentage(c) {
+                Some(n) => format!("{n}%  {}", c.text).into(),
+                None => c.text.as_str().into(),
+            },
+            selected: c.chosen,
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(rows))
+}
+
 fn show_choices(w: &AppWindow, poll: &Poll, selected: &[bool]) {
     let rows = poll
         .choices
@@ -40,6 +58,9 @@ fn show_choices(w: &AppWindow, poll: &Poll, selected: &[bool]) {
             let mut label = choice.text.clone();
             if let Some(n) = choice.voters {
                 label.push_str(&format!(" · {n}"));
+                if let Some(percent) = poll.percentage(choice) {
+                    label.push_str(&format!(" ({percent}%)"));
+                }
             }
             if choice.correct {
                 label.push_str(&format!(" · {}", tr!("Correct answer")));
@@ -188,7 +209,22 @@ fn request(send: bool) {
             };
             w.set_poll_busy(false);
             match result {
-                Ok(poll) => show(&w, poll),
+                Ok(poll) => {
+                    let updated = with_app(|a| {
+                        let i = a
+                            .messages
+                            .iter()
+                            .position(|m| m.peer_id == peer && m.id == id && m.kind == "poll")?;
+                        a.messages[i].poll = Some(Box::new(poll.clone()));
+                        a.refresh_row(i);
+                        Some(())
+                    });
+                    if updated.flatten().is_some() {
+                        show(&w, poll);
+                    } else {
+                        clear(&w);
+                    }
+                }
                 Err(err) => {
                     let text = match err.code.as_str() {
                         "POLL_MEDIA" => tr!("Open this media poll in Telegram to vote."),

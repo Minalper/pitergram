@@ -1,4 +1,4 @@
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Choice {
     key: Vec<u8>,
     pub text: String,
@@ -7,7 +7,7 @@ pub struct Choice {
     pub voters: Option<i32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Poll {
     id: i64,
     pub question: String,
@@ -30,6 +30,11 @@ impl Poll {
             }
         }
     }
+    pub fn percentage(&self, choice: &Choice) -> Option<i64> {
+        let total = i64::from(self.total?);
+        let votes = i64::from(choice.voters?);
+        (total > 0 && (0..=total).contains(&votes)).then(|| (100 * votes + total / 2) / total)
+    }
     pub fn can_vote(&self) -> bool {
         !self.closed && !self.choices.iter().any(|c| c.chosen)
     }
@@ -40,6 +45,12 @@ impl Poll {
             || self.public != shown.public
             || self.quiz != shown.quiz
             || self.multiple != shown.multiple
+            || self.choices.len() != shown.choices.len()
+            || !shown.choices.iter().all(|choice| {
+                self.choices
+                    .iter()
+                    .any(|c| c.key == choice.key && c.text == choice.text)
+            })
             || indices.is_empty()
             || (!self.multiple && indices.len() != 1)
         {
@@ -48,12 +59,7 @@ impl Poll {
         let mut keys = Vec::new();
         for &i in indices {
             let choice = shown.choices.get(i)?;
-            if !self
-                .choices
-                .iter()
-                .any(|c| c.key == choice.key && c.text == choice.text)
-                || keys.contains(&choice.key)
-            {
+            if keys.contains(&choice.key) {
                 return None;
             }
             keys.push(choice.key.clone());
@@ -89,7 +95,7 @@ fn text_ballot(
     Ok(())
 }
 
-fn decode(media: tl::types::MessageMediaPoll) -> Result<Poll, UiError> {
+pub(crate) fn decode(media: tl::types::MessageMediaPoll) -> Result<Poll, UiError> {
     let e::Poll::Poll(p) = media.poll;
     text_ballot(
         media.attached_media.is_some(),
@@ -125,6 +131,13 @@ fn decode(media: tl::types::MessageMediaPoll) -> Result<Poll, UiError> {
         });
     }
     poll.apply(results.results.unwrap_or_default());
+    if p.hide_results_until_close && !p.closed {
+        for choice in &mut poll.choices {
+            choice.voters = None;
+            choice.correct = false;
+        }
+        poll.solution = None;
+    }
     Ok(poll)
 }
 
@@ -161,8 +174,17 @@ pub async fn perform(
         };
         decode(*media)
     };
+    let cache = |poll: &Poll| {
+        if !tg.is_locked() && current() {
+            // A cache failure must not turn a confirmed vote into a retry.
+            let _ = chats::with_db(&handles.db, |conn| {
+                crate::store::chats::set_poll(conn, peer_id, id, poll)
+            });
+        }
+    };
     let fresh = fetch().await?;
     let Some((shown, indices)) = vote else {
+        cache(&fresh);
         return Ok(fresh);
     };
     let options = fresh.ballot(&shown, &indices).ok_or_else(unavailable)?;
@@ -191,6 +213,7 @@ pub async fn perform(
     {
         return Err(UiError::new("POLL_UNCONFIRMED", "Refresh poll"));
     }
+    cache(&result);
     Ok(result)
 }
 
@@ -238,8 +261,29 @@ mod tests {
         p.choices[1].key = vec![0];
         assert!(p.ballot(&shown, &[1]).is_none());
         p = sample();
+        p.choices[0].text = "Changed alternative".into();
+        assert!(p.ballot(&shown, &[1]).is_none());
+        p = sample();
         p.public = true;
         assert!(p.ballot(&shown, &[1]).is_none());
+    }
+    #[test]
+    fn percentages_use_people_not_selections_and_never_guess_hidden_counts() {
+        let mut p = sample();
+        p.multiple = true;
+        p.total = Some(3);
+        p.choices[0].voters = Some(2);
+        p.choices[1].voters = Some(2);
+        assert_eq!(p.percentage(&p.choices[0]), Some(67));
+        p.choices[0].voters = None;
+        assert_eq!(p.percentage(&p.choices[0]), None);
+        p.total = None;
+        assert_eq!(p.percentage(&p.choices[1]), None);
+        p.total = Some(0);
+        assert_eq!(p.percentage(&p.choices[1]), None);
+        p.total = Some(i32::MAX);
+        p.choices[1].voters = p.total;
+        assert_eq!(p.percentage(&p.choices[1]), Some(100));
     }
     #[test]
     fn quiz_results_match_by_key_not_position() {

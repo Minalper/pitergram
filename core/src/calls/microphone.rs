@@ -12,7 +12,8 @@ pub fn endpoints<'a>(
             let mut data: Value = serde_json::from_str(metadata).ok()?;
             // WASAPI reserves 0/1 for default roles, even if they share a physical UID.
             let uid = data["uid"].as_str()?;
-            if i32::try_from(data["index"].as_u64()?).ok()? < 2
+            let index = i32::try_from(data["index"].as_u64()?).ok()?;
+            if (cfg!(windows) && index < 2) || uid == "default"
                 || data["is_microphone"] != input
                 || label.is_empty()
                 || uid.is_empty()
@@ -55,6 +56,12 @@ impl Speaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_first_device_is_not_a_wasapi_alias_on_mac() {
+        let data = r#"{"is_microphone":true,"index":0,"uid":"BuiltInMic"}"#;
+        assert_eq!(endpoints(true, [("Mic", data)]).is_empty(), cfg!(windows));
+    }
 
     #[test]
     fn changing_muted_speaker_does_not_open_playback_until_unmute() {

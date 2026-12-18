@@ -23,7 +23,8 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
-use super::{Frame, Options, Player};
+use super::{Frame, Mode, Options, Player, potato::Clock};
+use std::time::Instant;
 
 mod memory;
 pub use memory::open_memory;
@@ -42,6 +43,7 @@ struct MacPlayer {
     max_height: u32,
     /// What the user asked for; `rate()` drops to 0 at the end by itself.
     paused: bool,
+    clock: Clock,
 }
 
 pub fn open(path: &Path, options: Options) -> Result<Box<dyn Player>, String> {
@@ -87,6 +89,7 @@ fn play_item(
             max_width: options.max_width,
             max_height: options.max_height,
             paused: true,
+            clock: Clock::default(),
         };
         if options.autoplay {
             this.play();
@@ -124,7 +127,7 @@ impl MacPlayer {
 }
 
 impl Player for MacPlayer {
-    fn frame(&mut self) -> Option<Frame> {
+    fn frame(&mut self, mode: Mode) -> Option<Frame> {
         if self.failed() {
             return None;
         }
@@ -132,6 +135,9 @@ impl Player for MacPlayer {
         if self.looped && !self.paused && self.at_end() {
             self.seek_to_start();
             unsafe { self.player.play() };
+        }
+        if !self.clock.due(mode, Instant::now()) {
+            return None;
         }
         unsafe {
             // While playing, ask for the picture due on screen now; while
@@ -158,7 +164,9 @@ impl Player for MacPlayer {
                 None
             } else {
                 let src = std::slice::from_raw_parts(base, stride * height);
-                let (dw, dh) = fit_size(width as u32, height as u32, self.max_width, self.max_height);
+                let (w, h) = (width as u32, height as u32);
+                let (mw, mh) = mode.bounds(w, h, (self.max_width, self.max_height));
+                let (dw, dh) = fit_size(w, h, mw, mh);
                 Some(Frame {
                     width: dw,
                     height: dh,
@@ -166,6 +174,9 @@ impl Player for MacPlayer {
                 })
             };
             CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+            if frame.is_some() {
+                self.clock.shown(mode, Instant::now());
+            }
             frame
         }
     }

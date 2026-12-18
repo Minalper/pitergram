@@ -14,6 +14,16 @@ cp native/icons/icon.icns LICENSE native/GPL-3.txt native/fonts/{OFL.txt,Reactio
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/oxigram-native -output "$bin"
 chmod +x "$bin"
 lipo "$bin" -verify_arch arm64 x86_64
+archive="$work/ntgcalls.zip"
+curl -fsSL --retry 3 https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.macos-arm64-shared_libs.zip -o "$archive"
+echo "3977496e1e497924991fec215d32fdf3c35545959f4bb622fefb6bd6467d9b70  $archive" | shasum -a 256 -c -
+mkdir -p "$app/Contents/Frameworks" "$resources/NTgCalls"
+lib="$app/Contents/Frameworks/libntgcalls.dylib"
+unzip -p "$archive" lib/libntgcalls.dylib > "$lib"
+unzip -j "$archive" LICENSE THIRD_PARTY_NOTICES.md -d "$resources/NTgCalls"
+lipo "$lib" -verify_arch arm64
+codesign --force --sign - --timestamp=none "$lib"
+codesign --verify --strict "$lib"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --all-architectures --verbose=2 "$app"
 ln -s /Applications "$work/image/Applications"

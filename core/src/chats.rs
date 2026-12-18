@@ -1428,6 +1428,13 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         date: message.date().as_second(),
         text: service::text(message).unwrap_or_else(|| message.text().to_owned()),
         kind: info.kind.to_owned(),
+        poll: match &message.raw {
+            tl::enums::Message::Message(raw) => match &raw.media {
+                Some(tl::enums::MessageMedia::Poll(media)) => crate::polls::decode((**media).clone()).ok().map(Box::new),
+                _ => None,
+            },
+            _ => None,
+        },
         outgoing: message.outgoing(),
         // Telegram also stamps an edit date for changes it marks hidden
         // (reactions, for one); official clients do not say "edited" then.

@@ -139,9 +139,78 @@ pub(super) fn membership(
     validate(f)
 }
 
+fn order(filters: &[Filter], expected: &[i32], from: usize, to: usize) -> Result<Vec<i32>, &'static str> {
+    let mut ids = Vec::with_capacity(filters.len());
+    let mut default = None;
+    for (i, filter) in filters.iter().enumerate() {
+        let id = match filter {
+            Filter::Filter(f) => f.id,
+            Filter::Chatlist(f) => f.id,
+            Filter::Default if default.is_none() => {
+                default = Some(i);
+                continue;
+            }
+            Filter::Default => return Err("FILTER_CHANGED"),
+        };
+        if id < 2 || ids.contains(&id) {
+            return Err("FILTER_CHANGED");
+        }
+        ids.push(id);
+    }
+    if ids != expected || from >= ids.len() || to >= ids.len() || from == to {
+        return Err("FILTER_CHANGED");
+    }
+    let moved = ids.remove(from);
+    ids.insert(to, moved);
+    // The rail puts All Chats first; leave its actual Telegram slot untouched.
+    if let Some(i) = default {
+        ids.insert(i, 0);
+    }
+    Ok(ids)
+}
+
+impl super::Folder {
+    pub async fn reorder(
+        tg: &super::Telegram,
+        owner: i64,
+        expected: &[i32],
+        from: usize,
+        to: usize,
+    ) -> Result<(), super::UiError> {
+        use tl::functions::messages::{GetDialogFilters, UpdateDialogFiltersOrder};
+        let changed = || super::UiError::new("FILTER_CHANGED", "Folder order changed");
+        let handles = tg.handles().await?;
+        if owner == 0 || handles.owner != owner || tg.is_locked() {
+            return Err(changed());
+        }
+        let tl::enums::messages::DialogFilters::Filters(found) =
+            handles.client.invoke(&GetDialogFilters {}).await?;
+        let order = order(&found.filters, expected, from, to).map_err(|_| changed())?;
+        if !std::sync::Arc::ptr_eq(&handles.session, &tg.handles().await?.session) || tg.is_locked() {
+            return Err(changed());
+        }
+        if !handles.client.invoke(&UpdateDialogFiltersOrder { order }).await? {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reorder_preserves_default_slot_and_rejects_stale_rows() {
+        let f = |id| Filter::Filter(DialogFilter { id, ..create(&[], "A", [true; 5], None).unwrap() });
+        let filters = [f(2), Filter::Default, f(4), f(3)];
+        assert_eq!(order(&filters, &[2, 4, 3], 0, 2), Ok(vec![4, 0, 3, 2]));
+        assert_eq!(order(&[f(2), f(3)], &[2, 3], 1, 0), Ok(vec![3, 2]));
+        assert!(order(&filters, &[4, 2, 3], 0, 1).is_err());
+        assert!(order(&filters, &[2, 4], 0, 1).is_err());
+        assert!(order(&filters, &[2, 4, 3], 0, 3).is_err());
+        assert!(order(&[f(2), f(2)], &[2, 2], 0, 1).is_err());
+    }
+
     #[test]
     fn stale_and_shared_filters_cannot_be_deleted_or_changed() {
         let f = create(&[], "Work", [true; 5], None).unwrap();

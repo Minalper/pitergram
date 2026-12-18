@@ -1,4 +1,4 @@
-//! NTgCalls v3.0.7, include/ntgcalls.h (Windows x64).
+//! NTgCalls v3.0.7, include/ntgcalls.h (Windows x64 and macOS arm64).
 use std::ffi::{c_char, c_void};
 
 #[repr(C)]

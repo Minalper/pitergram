@@ -106,6 +106,22 @@ impl UiSink {
         }]);
     }
 }
+pub fn supported() -> bool {
+    #[cfg(windows)]
+    { true }
+    #[cfg(target_os = "macos")]
+    {
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
+            // The bundled arm64 library has LC_BUILD_VERSION minos 14.0.
+            ntg::library_path().is_ok_and(|path| path.is_file()) &&
+            std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion")
+                .output().is_ok_and(|out| out.status.success() && std::str::from_utf8(&out.stdout)
+                    .ok().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).is_some_and(|v| v >= 14))
+        })
+    }
+}
+
 pub async fn dial(tg: &Telegram, user: i64) -> Result<()> {
     if user <= 0 {
         return Err(error("Private calls only"));

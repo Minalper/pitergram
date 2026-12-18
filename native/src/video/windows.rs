@@ -19,7 +19,8 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
 use windows::core::{BSTR, implement};
 
-use super::{Frame, Options, Player};
+use super::{Frame, Mode, Options, Player, potato::Clock};
+use std::time::Instant;
 
 /// DXGI_FORMAT_B8G8R8A8_UNORM, without pulling in the DXGI bindings.
 const BGRA: u32 = 87;
@@ -50,6 +51,7 @@ struct MfPlayer {
     wic: IWICImagingFactory,
     bitmap: Option<(IWICBitmap, u32, u32)>,
     last_pts: Option<i64>,
+    clock: Clock,
     max: (u32, u32),
 }
 
@@ -98,6 +100,7 @@ fn open_source(options: Options, source: impl FnOnce(&IMFMediaEngine) -> Result<
             wic,
             bitmap: None,
             last_pts: None,
+            clock: Clock::default(),
             max: (options.max_width.max(1), options.max_height.max(1)),
         }))
     }
@@ -113,11 +116,11 @@ pub(super) fn fit(width: u32, height: u32, max: (u32, u32)) -> (u32, u32) {
 }
 
 impl MfPlayer {
-    fn grab(&mut self) -> Option<Frame> {
+    fn grab(&mut self, mode: Mode) -> Option<Frame> {
         unsafe {
             let (mut w, mut h) = (0u32, 0u32);
             self.engine.GetNativeVideoSize(Some(&mut w), Some(&mut h)).ok()?;
-            let (w, h) = fit(w, h, self.max);
+            let (w, h) = fit(w, h, mode.bounds(w, h, self.max));
             if w == 0 {
                 return None;
             }
@@ -160,13 +163,17 @@ pub(super) fn bgra_to_rgba(bytes: &[u8], width: usize, height: usize, stride: us
 }
 
 impl Player for MfPlayer {
-    fn frame(&mut self) -> Option<Frame> {
+    fn frame(&mut self, mode: Mode) -> Option<Frame> {
+        if !self.clock.due(mode, Instant::now()) {
+            return None;
+        }
         // A new presentation time means a new picture is ready.
         let pts = unsafe { self.engine.OnVideoStreamTick() }.ok()?;
         if self.last_pts == Some(pts) {
             return None;
         }
-        let frame = self.grab()?;
+        let frame = self.grab(mode)?;
+        self.clock.shown(mode, Instant::now());
         self.last_pts = Some(pts);
         Some(frame)
     }

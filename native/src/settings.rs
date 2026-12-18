@@ -246,6 +246,20 @@ fn choose_font() -> Option<String> {
     String::from_utf16(&font.lfFaceName[..end]).ok().filter(|s| !s.is_empty())
 }
 
+#[cfg(target_os = "macos")]
+fn choose_font() -> Option<String> {
+    // Static script: neither font names nor user input are evaluated as code.
+    let result = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", r#"use framework "AppKit"
+use scripting additions
+set families to current application's NSFontManager's sharedFontManager()'s availableFontFamilies() as list
+set choice to choose from list families with title "Pitergram" with prompt "Aa"
+if choice is not false then return item 1 of choice"#])
+        .output().ok()?;
+    let family = String::from_utf8(result.stdout).ok()?.trim().to_owned();
+    (result.status.success() && !family.is_empty() && !family.chars().any(char::is_control)).then_some(family)
+}
+
 pub fn wire(window: &AppWindow) {
     use slint::ComponentHandle;
     let theme = window.global::<crate::Theme>();
@@ -259,9 +273,9 @@ pub fn wire(window: &AppWindow) {
     #[cfg(any(windows, target_os = "macos"))]
     {
         theme.set_can_pick_microphone(true);
-        theme.set_call_microphone(cfg!(windows));
+        theme.set_call_microphone(oxigram_core::voice_supported());
         let microphone = with_app(|app| app.settings.microphone.clone()).unwrap_or_default();
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
         crate::tg().ui.set_microphone(microphone.clone());
         theme.set_microphone(microphone.into());
         theme.on_list_microphones(|| {
@@ -277,7 +291,7 @@ pub fn wire(window: &AppWindow) {
             with_app(|app| {
                 app.settings.microphone = name.to_string();
                 app.settings.save();
-                #[cfg(windows)]
+                #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 crate::tg().ui.set_microphone(app.settings.microphone.clone());
             });
             if let Some(window) = ui() {
@@ -287,7 +301,7 @@ pub fn wire(window: &AppWindow) {
             }
         });
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         theme.set_can_pick_font(true);
         theme.on_pick_font(|reset| {

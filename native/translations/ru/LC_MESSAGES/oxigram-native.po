@@ -595,6 +595,24 @@ msgstr "Новые сообщения плавно появляются, чат�
 msgid "Rainbow text"
 msgstr "Радужный текст"
 
+msgid "Quick phrases"
+msgstr "Быстрые фразы"
+
+msgid "Up to 80 characters each. Leave blank to remove."
+msgstr "До 80 символов в каждой. Чтобы удалить фразу, оставьте поле пустым."
+
+msgid "Saved"
+msgstr "Сохранено"
+
+msgid "Could not save quick phrases"
+msgstr "Не удалось сохранить быстрые фразы"
+
+msgid "Potato video · 144p / 15 fps"
+msgstr "Режим картошки · 144p / 15 кадров/с"
+
+msgid "Comic freezes"
+msgstr "Картофельные фризы"
+
 msgid "Potato bomb"
 msgstr "Картофельная бомба"
 

@@ -454,9 +454,9 @@ impl Telegram {
         if let Some(receiver) = connection.updates.take() {
             connection.update_task = Some(tokio::spawn(updates::run(
                 connection.client.clone(),
-                #[cfg(windows)]
+                #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 me.id,
-                #[cfg(windows)]
+                #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 !self.proxy().mtproxy_enabled(),
                 receiver,
                 Arc::clone(&connection.db),
@@ -567,7 +567,7 @@ impl Telegram {
         if let Some(task) = connection.update_task {
             task.abort();
             let _ = task.await;
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
             self.ui.reset_calls();
         }
         connection.client.disconnect();

@@ -20,10 +20,18 @@ use crate::{AppWindow, format, run, tg, ui, with_app};
 const EVERY: i64 = 24 * 60 * 60;
 
 thread_local! {
+    static AUTO: slint::Timer = slint::Timer::default();
     static FOUND: RefCell<Option<Release>> = const { RefCell::new(None) };
 }
 
 pub fn wire(window: &AppWindow) {
+    AUTO.with(|timer| {
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(3600), || {
+            if ui().is_some_and(|w| w.get_stage() == "ready" && !w.get_space_open()) {
+                at_start();
+            }
+        });
+    });
     window.on_update_check(|| check(true));
     window.on_update_install(install);
     window.on_update_notes(|| {
@@ -46,12 +54,24 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// The automatic check at start-up, when it is on and a day has passed.
+fn due(enabled: bool, last: i64, now: i64) -> bool {
+    enabled && (last > now || now.saturating_sub(last) >= EVERY)
+}
+
+/// Also called periodically for sessions that stay open overnight.
 pub fn at_start() {
-    let due = with_app(|app| app.settings.auto_update && now() - app.settings.update_checked >= EVERY).unwrap_or(false);
-    if due {
+    if !tg().is_locked() && with_app(|app| due(app.settings.auto_update, app.settings.update_checked, now())).unwrap_or(false) {
         check(false);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_check_respects_opt_out_and_day_boundary() {
+    assert!(!due(false, 0, EVERY));
+    assert!(!due(true, 1, EVERY));
+    assert!(due(true, 1, EVERY + 1));
+    assert!(due(true, EVERY + 1, EVERY));
 }
 
 fn status(text: &str) {
@@ -66,8 +86,9 @@ fn check(manual: bool) {
         if ui.get_update_busy() {
             return;
         }
+        ui.set_update_busy(true);
+        ui.set_update_progress(0.0);
         if manual {
-            ui.set_update_busy(true);
             ui.set_update_status(tr!("Checking…").into());
         }
     }
@@ -80,9 +101,7 @@ fn check(manual: bool) {
                 app.settings.save();
             });
             let Some(ui) = ui() else { return };
-            if manual {
-                ui.set_update_busy(false);
-            }
+            ui.set_update_busy(false);
             match result {
                 Ok(Some(release)) => {
                     ui.set_update_version(release.version.clone().into());
@@ -90,6 +109,9 @@ fn check(manual: bool) {
                     FOUND.with(|f| *f.borrow_mut() = Some(release));
                 }
                 Ok(None) => {
+                    FOUND.with(|f| f.borrow_mut().take());
+                    ui.set_update_version("".into());
+                    ui.set_update_status("".into());
                     if manual {
                         ui.set_update_status(tr!("You have the latest version").into());
                     }
@@ -117,15 +139,31 @@ fn install() {
         return;
     }
     // No installer for this system in the release: its page.
-    let Some(asset) = release.asset.clone() else {
+    let Some(_asset) = release.asset.as_ref() else {
         crate::links::open_url(&release.page);
         return;
     };
-    if let Some(window) = ui() {
-        window.set_update_busy(true);
-        window.set_update_progress(0.0);
-        window.set_update_status(tr!("Downloading…").into());
+    #[cfg(target_os = "macos")]
+    {
+        crate::menus::confirm(
+            &tr!("Version {} is available", release.version),
+            &format!("{}\n{}", _asset.name, tr!("Drag Pitergram to Applications, then restart")),
+            &tr!("Update"), "", move |_| download(release),
+        );
     }
+    #[cfg(not(target_os = "macos"))]
+    download(release);
+}
+
+fn download(release: Release) {
+    let Some(window) = ui() else { return };
+    if window.get_update_busy() || tg().is_locked() || window.get_stage() != "ready" || window.get_space_open() {
+        return;
+    }
+    let Some(asset) = release.asset.as_ref() else { return };
+    window.set_update_busy(true);
+    window.set_update_progress(0.0);
+    window.set_update_status(tr!("Downloading…").into());
     let dir = std::env::temp_dir().join("pitergram-update");
     let proxy = tg().proxy();
     let total = asset.size;
@@ -201,12 +239,44 @@ fn hand_over(path: &Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        if open_file(path) {
+        if !quarantine(path) {
+            let _ = std::fs::remove_file(path);
+            status(&tr!("Could not start the installer"));
+        } else if !tg().is_locked() && ui().is_some_and(|w| w.get_stage() == "ready" && !w.get_space_open()) && open_file(path) {
             status(&tr!("Drag Pitergram to Applications, then restart"));
         } else {
             status(&tr!("Image downloaded: {}", path.display()));
         }
     }
+}
+
+// Rust's HTTPS client does not mark Internet downloads for Gatekeeper.
+#[cfg(target_os = "macos")]
+fn quarantine(path: &Path) -> bool {
+    use objc2_foundation::{NSDictionary, NSString, NSURL, NSURLQuarantinePropertiesKey};
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        static kLSQuarantineTypeKey: &'static NSString;
+        static kLSQuarantineTypeWebDownload: &'static NSString;
+    }
+    let Some(url) = NSURL::from_file_path(path) else { return false };
+    // Launch Services exposes these CFString constants as toll-free bridged NSStrings.
+    unsafe {
+        let properties = NSDictionary::from_slices(&[kLSQuarantineTypeKey], &[kLSQuarantineTypeWebDownload]);
+        url.setResourceValue_forKey_error(Some(&properties), NSURLQuarantinePropertiesKey).is_ok()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn disk_image_is_quarantined() {
+    let path = std::env::temp_dir().join(format!("pitergram-test-{}.dmg", std::process::id()));
+    std::fs::File::create_new(&path).unwrap();
+    let marked = quarantine(&path);
+    let attr = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(&path).output();
+    std::fs::remove_file(path).unwrap();
+    assert!(marked && attr.unwrap().status.success());
 }
 
 /// The new AppImage takes the place of the running one (Linux keeps the
@@ -236,7 +306,7 @@ fn open_file(path: &Path) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(path).spawn().is_ok()
+        std::process::Command::new("/usr/bin/open").arg(path).status().is_ok_and(|s| s.success())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

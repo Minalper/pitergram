@@ -318,6 +318,7 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
 }
 
 fn sign_out() {
+    crate::phrases::forget_file();
     // The window shows the sign-in at once; Telegram is told and the local
     // data wiped in the background.
     signed_out(oxigram_core::tg::UiState::NeedPhone);

@@ -32,7 +32,7 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UiEvent {
     FoldersChanged,
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     Voice {
         id: i64,
         user: i64,
@@ -123,11 +123,11 @@ pub trait Notifier: Send + Sync {
 /// cache alone keeps up.
 #[derive(Default)]
 pub struct UiSink {
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) calls: Mutex<Option<mpsc::Sender<crate::calls::Command>>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) microphone: Mutex<String>,
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     pub(crate) hangup: Mutex<Option<(i64, tokio::sync::oneshot::Sender<()>)>>,
     channel: Mutex<Option<Box<dyn EventSink>>>,
     /// For system notifications; set once at start-up.
@@ -138,6 +138,13 @@ pub struct UiSink {
 }
 
 impl UiSink {
+    fn calls_enabled(&self) -> bool {
+        #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+        { self.calls.lock().is_ok_and(|tx| tx.is_some()) }
+        #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+        { false }
+    }
+
     pub fn set_notifier(&self, notifier: Box<dyn Notifier>) {
         let _ = self.notifier.set(notifier);
     }
@@ -237,16 +244,16 @@ impl UiSink {
 
 pub async fn run(
     client: Client,
-    #[cfg(windows)] me: i64,
-    #[cfg(windows)] allow_calls: bool,
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))] me: i64,
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))] allow_calls: bool,
     receiver: mpsc::Receiver<UpdatesLike>,
     db: Db,
     ui: Arc<UiSink>,
 ) {
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
     {
         // NTgCalls media cannot travel over MTProxy. Never start a direct media session.
-        if !allow_calls {
+        if !allow_calls || !crate::calls::supported() {
             return stream_events(client, receiver, db, ui).await;
         }
         let (tx, rx) = mpsc::channel(128);
@@ -258,7 +265,7 @@ pub async fn run(
         }
         ui.reset_calls();
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
     stream_events(client, receiver, db, ui).await;
 }
 
@@ -414,7 +421,7 @@ fn raw_event(db: &Db, ui: &UiSink, update: tl::enums::Update) -> Option<UiEvent>
     use tl::enums::Update as U;
     match update {
         U::DialogFilter(_) | U::DialogFilters | U::DialogFilterOrder(_) => Some(UiEvent::FoldersChanged),
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
         U::PhoneCallSignalingData(signal) => {
             if (1..=65536).contains(&signal.data.len()) {
                 ui.voice(crate::calls::Command::Signal(signal.phone_call_id, signal.data));
@@ -423,7 +430,7 @@ fn raw_event(db: &Db, ui: &UiSink, update: tl::enums::Update) -> Option<UiEvent>
         }
         U::PhoneCall(call) => {
             if let tl::enums::PhoneCall::Requested(request) = &call.phone_call {
-                if !cfg!(windows) || request.video {
+                if request.video || !ui.calls_enabled() {
                     ui.notify_call(
                         db,
                         request.admin_id,
@@ -432,7 +439,7 @@ fn raw_event(db: &Db, ui: &UiSink, update: tl::enums::Update) -> Option<UiEvent>
                     return None;
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
             ui.voice(crate::calls::Command::Update(call.phone_call));
             None
         }

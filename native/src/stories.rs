@@ -226,7 +226,7 @@ fn pick(index: i32) {
                             let id = s.gate.request;
                             s.timer.start(
                                 TimerMode::Repeated,
-                                Duration::from_millis(33),
+                                Duration::from_millis(if ui.video_mode() == video::Mode::Normal { 33 } else { 34 }),
                                 move || tick(id),
                             );
                         } else {
@@ -279,7 +279,7 @@ fn tick(id: u64) {
                     .is_some_and(|t| t.elapsed() > Duration::from_secs(10));
             let failed = stalled || player.error().is_some();
             let ended = failed || player.ended();
-            if !failed && let Some(f) = player.frame() {
+            if !failed && let Some(f) = player.frame(ui.video_mode()) {
                 frame(&ui, s, &f.rgba, f.width, f.height);
             }
             if ended {

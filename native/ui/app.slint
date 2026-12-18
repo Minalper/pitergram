@@ -213,6 +213,8 @@ export struct PickerRow {
 export struct PollChoice { label: string, selected: bool }
 export struct MessageItem {
     is-poll: bool,
+    poll-question: string,
+    poll-choices: [PollChoice],
     id: int,
     text: string,
     // "Фото", "Видео"… for content not drawn yet
@@ -351,6 +353,9 @@ export global Theme {
     in-out property <bool> flat;
     in-out property <bool> horizontal;
     // Session-only: never serialize the potato switches.
+    in-out property <bool> potato-supported: true;
+    in-out property <bool> potato-video;
+    in-out property <bool> comic-freezes;
     in-out property <bool> rainbow;
     in-out property <bool> chaos;
     in-out property <float> phase;
@@ -750,20 +755,30 @@ component FolderRail inherits Rectangle {
     in property <[FolderTab]> tabs;
     callback pick(int);
     callback manage();
+    callback reorder(int, int);
+    in property <bool> busy;
+    private property <length> row-height: max(68px, 36px + 32px * Theme.scale);
+    private property <int> source: -1;
+    private property <bool> moved-away;
+    private property <int> target: touch.mouse-x >= 0px && touch.mouse-x < touch.width
+        && touch.mouse-y >= 0px && touch.mouse-y < touch.height
+        ? floor((touch.mouse-y - list.content-y) / root.row-height) : -1;
+    changed busy => { root.source = -1; }
     background: Theme.bg;
     clip: true;
-    ListView {
+    list := ListView {
         y: 0; width: parent.width;
         height: parent.height - 48px;
         for tab[index] in root.tabs: item := Rectangle {
-            height: max(68px, 36px + 32px * Theme.scale);
+            height: root.row-height;
+            property <bool> hovered: touch.has-hover && root.target == index;
             accessible-role: button;
             accessible-label: tab.title + (tab.unread > 0 ? ", " + tab.unread : "");
             accessible-action-default => { root.pick(index); }
             Rectangle {
                 x: 4px; y: 3px; width: parent.width - 8px; height: parent.height - 6px;
                 border-radius: 10px;
-                background: tab.on ? Theme.accent.with-alpha(16%) : touch.has-hover ? Theme.hover : transparent;
+                background: tab.on ? Theme.accent.with-alpha(16%) : item.hovered ? Theme.hover : transparent;
             }
             if tab.on: Rectangle {
                 x: 0px; width: 3px; height: parent.height - 24px; y: 12px;
@@ -771,7 +786,7 @@ component FolderRail inherits Rectangle {
             }
             StrokeIcon {
                 size: 24px; x: (parent.width - self.width) / 2; y: 11px;
-                tint: tab.on ? Theme.accent : touch.has-hover ? Theme.text : Theme.dim;
+                tint: tab.on ? Theme.accent : item.hovered ? Theme.text : Theme.dim;
                 commands: index == 0 ? "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9h10M7 13h7" : "M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 10h18";
             }
             if tab.unread > 0: Rectangle {
@@ -791,7 +806,43 @@ component FolderRail inherits Rectangle {
                 horizontal-alignment: center; vertical-alignment: center;
                 wrap: no-wrap; overflow: elide;
             }
-            touch := TouchArea { mouse-cursor: pointer; clicked => { root.pick(index); } }
+            if root.moved-away && root.source > 0 && root.target == index && index > 0 && index != root.source: Rectangle {
+                y: index > root.source ? parent.height - self.height : 0px;
+                height: 3px; background: Theme.accent;
+            }
+        }
+    }
+    // Keep the grab outside recycled rows; wheel events still reach the list.
+    touch := TouchArea {
+        x: 0px; y: 0px; width: list.visible-width; height: list.visible-height;
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                root.source = -1;
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.source = root.target < root.tabs.length ? root.target : -1;
+                root.moved-away = false;
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                if (root.source >= 0 && root.target == root.source && !root.moved-away) {
+                    root.pick(root.source);
+                } else if (!root.busy && root.source > 0 && root.target > 0 && root.target < root.tabs.length
+                           && root.source != root.target && abs(self.mouse-y - self.pressed-y) >= 6px) {
+                    root.reorder(root.source, root.target);
+                }
+                root.source = -1;
+            }
+        }
+        moved => {
+            if (self.pressed && abs(self.mouse-y - self.pressed-y) >= 6px) { root.moved-away = true; }
+        }
+    }
+    Timer {
+        interval: 40ms;
+        running: root.source > 0 && root.moved-away && !root.busy && root.target >= 0
+            && (touch.mouse-y < 20px || touch.mouse-y > touch.height - 20px);
+        triggered => {
+            list.content-y = min(0px, max(list.visible-height - list.content-height,
+                list.content-y + (touch.mouse-y < 20px ? 10px : -10px)));
         }
     }
     Rectangle {
@@ -1847,6 +1898,15 @@ component MessageView inherits VerticalLayout {
                         root.wheel(dy);
                     }
                 }
+                if root.m.poll-question != "": Text {
+                    text: root.m.poll-question; wrap: word-wrap; color: root.ink;
+                    font-size: 15.5px * Theme.scale; font-weight: 600;
+                }
+                for choice in root.m.poll-choices: Text {
+                    text: (choice.selected ? "✓  " : "•  ") + choice.label;
+                    wrap: word-wrap; color: root.ink;
+                    font-size: 14px * Theme.scale; font-weight: choice.selected ? 600 : 400;
+                }
                 if root.m.is-poll: Button {
                     text: @tr("Open poll"); enabled: !root.select-mode;
                     accessible-role: button; accessible-label: self.text;
@@ -2886,6 +2946,9 @@ component MicrophoneChoice inherits Rectangle {
 export struct ProfileTint { id: int, tint: color }
 
 component SettingsPanel inherits Rectangle {
+    in property <bool> phrases-allowed;
+    in property <[string]> phrases;
+    callback save-phrases(string, string, string);
     in property <image> banner;
     in property <bool> has-banner;
     in property <bool> banner-busy;
@@ -3435,6 +3498,20 @@ component SettingsPanel inherits Rectangle {
                 }
             }
 
+            if root.page == "general" && root.phrases-allowed: SettingsCard {
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: @tr("Quick phrases"); color: Theme.text; font-weight: 600; }
+                    Text { text: @tr("Up to 80 characters each. Leave blank to remove."); color: Theme.dim; wrap: word-wrap; }
+                    first := Field { placeholder: "1"; text: root.phrases.length > 0 ? root.phrases[0] : ""; }
+                    second := Field { placeholder: "2"; text: root.phrases.length > 1 ? root.phrases[1] : ""; }
+                    third := Field { placeholder: "3"; text: root.phrases.length > 2 ? root.phrases[2] : ""; }
+                    Button {
+                        text: @tr("Save");
+                        clicked => { root.save-phrases(first.text, second.text, third.text); }
+                    }
+                }
+            }
             if root.page == "microphone": SettingsCard {
                 Text {
                     text: Theme.call-microphone ? @tr("For voice messages and calls") : @tr("For voice messages");
@@ -3486,6 +3563,20 @@ component SettingsPanel inherits Rectangle {
                         text: (Theme.chaos ? "• " : "") + @tr("Potato turbulence");
                         kind: Theme.chaos ? "primary" : "ghost";
                         clicked => { Theme.chaos = !Theme.chaos; }
+                    }
+                    if Theme.potato-supported: Button {
+                        text: (Theme.potato-video ? "• " : "") + @tr("Potato video · 144p / 15 fps");
+                        kind: Theme.potato-video ? "primary" : "ghost";
+                        clicked => {
+                            Theme.potato-video = !Theme.potato-video;
+                            if (!Theme.potato-video) { Theme.comic-freezes = false; }
+                        }
+                    }
+                    if Theme.potato-supported: Button {
+                        text: (Theme.comic-freezes ? "• " : "") + @tr("Comic freezes");
+                        enabled: Theme.potato-video;
+                        kind: Theme.comic-freezes ? "primary" : "ghost";
+                        clicked => { Theme.comic-freezes = !Theme.comic-freezes; }
                     }
                     Button { text: @tr("Potato bomb"); clicked => { root.start-joke("bomb"); } }
                     Button { text: @tr("Angry math teacher"); clicked => { root.start-joke("math"); } }
@@ -3850,6 +3941,7 @@ export component AppWindow inherits Window {
     // The list shows the main chats (the archive row belongs to it)
     in property <bool> folder-all: true;
     callback pick-folder(int);
+    callback reorder-folder(int, int);
     in-out property <bool> folders-open;
     in property <bool> folders-busy;
     in-out property <int> folder-index: -1;
@@ -3871,6 +3963,11 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+    in property <[string]> phrases;
+    out property <bool> phrases-allowed: root.stage == "ready" && !root.streaming && !root.space-open && root.chat-password-mode == "" && !root.passcode-busy;
+    out property <bool> phrases-visible: root.phrases-allowed && root.chat-open && root.chat-can-post && !root.select-mode && root.phrases.length > 0;
+    callback save-phrases(string, string, string);
+    callback insert-phrase(int, int, int);
     in property <bool> plugin-enabled: false;
     callback transform-selection(int, int);
     in property <bool> commands-allowed;
@@ -4199,6 +4296,8 @@ export component AppWindow inherits Window {
     }
     private property <image> empty-frame;
     public function clear-jokes() {
+        Theme.potato-video = false;
+        Theme.comic-freezes = false;
         Theme.rainbow = false;
         Theme.chaos = false;
         if (root.joke != "") { root.finish-joke(); }
@@ -4486,7 +4585,7 @@ export component AppWindow inherits Window {
         height: root.height;
         capture-key-pressed(event) => {
             if (root.streaming || root.space-visible) { return accept; }
-            if (event.text == Key.Escape && (root.joke != "" || Theme.chaos || Theme.rainbow)) {
+            if (event.text == Key.Escape && (root.joke != "" || Theme.chaos || Theme.rainbow || Theme.potato-video)) {
                 root.clear-jokes();
                 return accept;
             }
@@ -4692,6 +4791,8 @@ export component AppWindow inherits Window {
         if root.folder-rail-width > 0px: FolderRail {
             width: root.folder-rail-width;
             tabs: root.folder-tabs;
+            busy: root.folders-busy;
+            reorder(source, target) => { root.reorder-folder(source, target); }
             pick(index) => { root.pick-folder(index); }
             manage => { if (!root.folders-busy) { root.manage-folders(); } }
         }
@@ -5981,6 +6082,31 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if root.phrases-visible: Rectangle {
+                    height: 36px;
+                    background: Theme.raised;
+                    HorizontalLayout {
+                        width: min(parent.width - 24px, Theme.column - 32px);
+                        y: 4px; height: 32px; spacing: 6px;
+                        for phrase[i] in root.phrases: Rectangle {
+                            min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
+                            background: phrase-hit.has-hover ? Theme.hover : Theme.input;
+                            border-radius: 10px;
+                            accessible-role: button;
+                            accessible-label: phrase;
+                            accessible-action-default => { root.insert-phrase(i, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset); }
+                            Text {
+                                width: parent.width - 12px; text: phrase; color: Theme.accent;
+                                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                            }
+                            phrase-hit := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.insert-phrase(i, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset); }
+                            }
+                        }
+                    }
+                }
+
                 // Composer: Enter sends, Shift+Enter starts a new line.
                 Rectangle {
                     background: Theme.raised;
@@ -6908,6 +7034,9 @@ export component AppWindow inherits Window {
 
     // ---- Settings: a column over the chat list, like Telegram Web
     if root.settings-open: SettingsPanel {
+        phrases-allowed: root.phrases-allowed;
+        phrases: root.phrases;
+        save-phrases(a, b, c) => { root.save-phrases(a, b, c); }
         banner: root.banner;
         has-banner: root.has-banner;
         banner-busy: root.banner-busy;

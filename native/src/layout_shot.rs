@@ -137,7 +137,7 @@ fn layout_shot() {
     let theme = ui.global::<crate::Theme>();
     assert_eq!(theme.get_family().as_str(), look.font_family);
     assert!(!theme.get_motion());
-    theme.set_can_pick_font(cfg!(windows));
+    theme.set_can_pick_font(cfg!(any(windows, target_os = "macos")));
     ui.set_saver_options(ModelRc::new(VecModel::from(look.options())));
     ui.set_stage("ready".into());
     let dialogs: Vec<DialogItem> = (0..14)
@@ -261,6 +261,9 @@ fn layout_shot() {
     let picked = Rc::new(std::cell::Cell::new(-1));
     let clicked = picked.clone();
     ui.on_pick_folder(move |index| clicked.set(index));
+    let moved = Rc::new(std::cell::Cell::new((0, 0)));
+    let drag = moved.clone();
+    ui.on_reorder_folder(move |a, b| drag.set((a, b)));
     for (w, h) in [(1100, 800), (640, 480)] {
         window.set_size(slint::PhysicalSize::new(w,h));
         save(&window, w, h, &dir.join(format!("shot-rail-{w}.png")));
@@ -271,6 +274,12 @@ fn layout_shot() {
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
         assert_eq!(picked.get(), 1);
+        moved.set((0, 0));
+        let end = slint::LogicalPosition::new(32.0, 170.0);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerMoved { position: end });
+        window.dispatch_event(WindowEvent::PointerReleased { position: end, button });
+        assert_eq!(moved.get(), (1, 2));
         if w == 640 {
             window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -380.0 });
             slint::platform::update_timers_and_animations();
@@ -465,6 +474,25 @@ fn layout_shot() {
     assert!(!ui.get_stick_bottom(), "reading a tall card must pause auto-follow");
     ui.invoke_scroll_to_bottom();
     assert!(ui.get_stick_bottom());
+    ui.set_messages(previous);
+    let previous = ui.get_messages();
+    ui.set_messages(ModelRc::new(VecModel::from(vec![crate::MessageItem {
+        id: 42, is_poll: true, poll_question: "Когда встречаемся?".into(),
+        poll_choices: ModelRc::new(VecModel::from(vec![
+            crate::PollChoice { label: "75%  Сегодня".into(), selected: true },
+            crate::PollChoice { label: "25%  Завтра".into(), selected: false },
+        ])), ..Default::default()
+    }])));
+    let writable = ui.get_chat_can_post();
+    ui.set_chat_can_post(true);
+    ui.set_phrases(ModelRc::new(VecModel::from(vec!["Привет!".into(), "Скоро буду".into(), "Спасибо!".into()])));
+    assert!(ui.get_phrases_visible());
+    save(&window, 1100, 800, &dir.join("shot-inline-phrases.png"));
+    ui.set_streaming(true);
+    assert!(!ui.get_phrases_visible());
+    ui.set_streaming(false);
+    crate::phrases::clear(&ui);
+    ui.set_chat_can_post(writable);
     ui.set_messages(previous);
     theme.set_horizontal(false);
     theme.set_rainbow(true);

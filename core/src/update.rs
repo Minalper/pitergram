@@ -90,14 +90,6 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-/// The installer for this system among the release's files:
-/// oxigram-{windows-x64,windows-x86,windows-arm64}-…-setup.exe,
-/// pitergram-macos-universal-….dmg, oxigram-linux-x64-….AppImage
-/// (or .deb when not running as an AppImage).
-fn pick_asset<'a>(names: impl Iterator<Item = &'a str>, prefix: &str, suffix: &str) -> Option<&'a str> {
-    names.into_iter().find(|n| n.starts_with(prefix) && n.ends_with(suffix))
-}
-
 /// (prefix, suffix) of this system's installer name.
 pub fn platform() -> Option<(&'static str, &'static str)> {
     if cfg!(target_os = "windows") {
@@ -126,14 +118,15 @@ fn release_from(raw: RawRelease, platform: Option<(&str, &str)>) -> Option<Relea
         return None;
     }
     let version = parse_version(&raw.tag_name)?;
+    let version = format!("{}.{}.{}", version.0, version.1, version.2);
     let asset = platform.and_then(|(prefix, suffix)| {
-        let name = pick_asset(raw.assets.iter().map(|a| a.name.as_str()), prefix, suffix)?;
+        let name = format!("{prefix}{version}{suffix}");
         let found = raw.assets.iter().find(|a| a.name == name)?;
         Some(Asset { name: found.name.clone(), url: found.browser_download_url.clone(), size: found.size })
     });
     let sums = raw.assets.iter().find(|a| a.name == SUMS).map(|a| a.browser_download_url.clone());
     Some(Release {
-        version: format!("{}.{}.{}", version.0, version.1, version.2),
+        version,
         page: raw.html_url,
         asset,
         sums,
@@ -189,12 +182,15 @@ pub async fn download(
 
 /// The checksum of `name` in a `sha256sum` style file ("<hex>  <name>").
 fn expected_sum(sums: &str, name: &str) -> Option<String> {
-    sums.lines().find_map(|line| {
+    let mut matches = sums.lines().filter_map(|line| {
         let mut parts = line.split_whitespace();
         let sum = parts.next()?;
-        let file = parts.next()?.trim_start_matches('*');
-        (file == name && sum.len() == 64 && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| sum.to_owned())
-    })
+        let file = parts.next()?;
+        (file.strip_prefix('*').unwrap_or(file) == name && parts.next().is_none()).then_some(sum)
+    });
+    let sum = matches.next()?;
+    (matches.next().is_none() && sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| sum.to_owned())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -455,6 +451,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_tagged_universal_dmg_is_offered() {
+        let dmg = "pitergram-macos-universal-0.7.1.dmg";
+        let raw = RawRelease {
+            tag_name: "v0.7.1".into(), html_url: String::new(), draft: false, prerelease: false,
+            assets: ["pitergram-macos-universal-0.7.0.dmg", "pitergram-macos-universal-../other.dmg",
+                     "pitergram-macos-arm64-0.7.1.dmg", dmg, SUMS].into_iter().map(|name| RawAsset {
+                name: name.into(), browser_download_url: format!("https://github.com/Minalper/pitergram/releases/download/v0.7.1/{name}"), size: 1,
+            }).collect(),
+        };
+        let release = release_from(raw, Some(("pitergram-macos-universal-", ".dmg"))).unwrap();
+        assert_eq!(release.asset.unwrap().name, dmg);
+        assert!(release.sums.is_some());
+    }
+
+    #[test]
     fn prereleases_are_not_offered() {
         let raw = RawRelease { tag_name: "v9.0.0".into(), html_url: String::new(), draft: false, prerelease: true, assets: vec![] };
         assert_eq!(release_from(raw, None), None);
@@ -466,6 +477,14 @@ mod tests {
         assert_eq!(expected_sum(&sums, "oxigram-a.exe"), Some("a".repeat(64)));
         assert_eq!(expected_sum(&sums, "oxigram-b.dmg"), Some("B".repeat(64)));
         assert_eq!(expected_sum(&sums, "other"), None);
+    }
+
+    #[test]
+    fn rejects_ambiguous_checksums() {
+        let name = "pitergram-macos-universal-0.7.1.dmg";
+        let line = format!("{}  {name}", "a".repeat(64));
+        assert_eq!(expected_sum(&format!("{line} extra"), name), None);
+        assert_eq!(expected_sum(&format!("{line}\n{line}"), name), None);
     }
 
     #[test]

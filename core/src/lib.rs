@@ -5,8 +5,15 @@
 
 pub mod actions;
 pub mod bot_commands;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 pub mod calls;
+
+pub fn voice_supported() -> bool {
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+    { calls::supported() }
+    #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+    { false }
+}
 pub mod chats;
 pub mod config;
 pub mod downloads;

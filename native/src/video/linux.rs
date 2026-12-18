@@ -207,7 +207,7 @@ impl GstPlayer {
 }
 
 impl Player for GstPlayer {
-    fn frame(&mut self) -> Option<Frame> {
+    fn frame(&mut self, _mode: super::Mode) -> Option<Frame> {
         self.poll_bus();
         if let Some(sample) = self.sink.try_pull_sample(gst::ClockTime::ZERO) {
             return Self::to_frame(&sample);

@@ -282,6 +282,7 @@ impl App {
 }
 
 pub fn wire(window: &AppWindow) {
+    window.global::<crate::Theme>().set_potato_supported(cfg!(any(windows, target_os = "macos")));
     // Cells ask from their `init`, which may run while a model is being
     // changed: the request waits for the next turn of the event loop.
     window.on_want_picture(|id| {
@@ -805,6 +806,20 @@ fn progress_text(done: u64, total: u64) -> String {
     }
 }
 
+impl AppWindow {
+    pub fn video_mode(&self) -> crate::video::Mode {
+        use crate::video::Mode;
+        let theme = self.global::<crate::Theme>();
+        if !theme.get_potato_video() || !self.get_jokes_allowed() {
+            Mode::Normal
+        } else if theme.get_comic_freezes() {
+            Mode::Freeze
+        } else {
+            Mode::Potato
+        }
+    }
+}
+
 /// Starts `path` in the viewer. False when no engine can play it.
 fn play_here(path: &Path, max_w: u32, max_h: u32) -> bool {
     let Some(Some(looped)) = with_app(|app| {
@@ -828,7 +843,9 @@ fn play_here(path: &Path, max_w: u32, max_h: u32) -> bool {
     let timer = slint::Timer::default();
     // About once per display frame; a frame is copied only when a new one
     // was decoded.
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(15), move || tick(&fallback));
+    let potato = !looped && ui().is_some_and(|w| w.video_mode() != crate::video::Mode::Normal);
+    let interval = Duration::from_millis(if potato { 17 } else { 15 });
+    timer.start(slint::TimerMode::Repeated, interval, move || tick(&fallback, looped));
     with_app(|app| {
         if let Some(viewer) = app.viewer.as_mut() {
             viewer.player = Some((player, timer));
@@ -845,17 +862,18 @@ fn play_here(path: &Path, max_w: u32, max_h: u32) -> bool {
 }
 
 /// Pulls the newest frame and the playback state into the viewer.
-fn tick(path: &Path) {
+fn tick(path: &Path, looped: bool) {
+    let Some(window) = ui() else { return };
+    let mode = if looped { crate::video::Mode::Normal } else { window.video_mode() };
     let state = with_app(|app| {
         let (player, _) = app.viewer.as_mut()?.player.as_mut()?;
         if let Some(error) = player.error() {
             return Some(Err(error));
         }
-        let frame = player.frame();
+        let frame = player.frame(mode);
         Some(Ok((frame, player.position(), player.duration(), player.is_paused())))
     })
     .flatten();
-    let Some(window) = ui() else { return };
     match state {
         Some(Ok((frame, position, duration, paused))) => {
             if let Some(frame) = frame {
@@ -866,8 +884,15 @@ fn tick(path: &Path) {
                     frame.height,
                 );
                 window.set_viewer_image(Image::from_rgba8(buffer));
-                window.set_viewer_image_width(frame.width as f32 / scale);
-                window.set_viewer_image_height(frame.height as f32 / scale);
+                // Keep the viewer full-sized even when its source pixels are tiny.
+                let (w, h) = if mode == crate::video::Mode::Normal {
+                    (frame.width, frame.height)
+                } else {
+                    let size = window.window().size();
+                    viewer_box((size.width, size.height), scale, true)
+                };
+                window.set_viewer_image_width(w as f32 / scale);
+                window.set_viewer_image_height(h as f32 / scale);
                 window.set_viewer_has_image(true);
             }
             window.set_viewer_playing(!paused);
@@ -978,7 +1003,9 @@ fn reveal(path: &Path) {
     let _ = std::process::Command::new("explorer")
         .arg(format!("/select,{}", path.display()))
         .spawn();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
     if let Some(dir) = path.parent() {
         open_external(dir);
     }
@@ -1010,6 +1037,7 @@ mod tests {
             track: String::new(),
             buttons: Vec::new(),
             keyboard: None,
+            poll: None,
             comments: 0,
             grouped_id: None,
             reactions: Vec::new(),

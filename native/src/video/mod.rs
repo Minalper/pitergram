@@ -9,6 +9,9 @@
 
 use std::path::Path;
 
+mod potato;
+pub use potato::Mode;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -31,7 +34,7 @@ pub struct Frame {
 /// keep their decoding on their own threads.
 pub trait Player {
     /// The newest frame if it changed since the last call.
-    fn frame(&mut self) -> Option<Frame>;
+    fn frame(&mut self, mode: Mode) -> Option<Frame>;
     fn play(&mut self);
     fn pause(&mut self);
     fn is_paused(&self) -> bool;

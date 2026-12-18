@@ -64,7 +64,11 @@ pub fn wire(window: &AppWindow) {
             &tr!("It cannot be recovered: the encrypted Pitergram data on this computer will be deleted, and you will have to enter the API keys and sign in again. Your Telegram account and chats are not affected; this sign-in stays in the list of active sessions until you end it from another device."),
             &tr!("Delete Data"),
             "",
-            |_| login_step(async { tg().forget_passcode().await }),
+            |_| login_step(async {
+                let state = tg().forget_passcode().await?;
+                crate::phrases::forget_file();
+                Ok(state)
+            }),
         );
     });
     window.on_lock_now(lock_now);
@@ -139,6 +143,7 @@ fn done(result: Result<(), oxigram_core::error::UiError>, ok: &str) {
     ui.set_passcode_busy(false);
     match result {
         Ok(()) => {
+            crate::phrases::rekey(&ui);
             ui.set_passcode_status(ok.into());
             refresh(&ui);
         }

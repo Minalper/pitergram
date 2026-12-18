@@ -22,16 +22,25 @@ impl Clock {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 thread_local! {
     static CLOCK: std::cell::RefCell<Clock> = Default::default();
 }
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 pub fn update(id: i64, connected: bool) -> slint::SharedString {
     CLOCK.with_borrow_mut(|c| c.update(id, connected, Instant::now()).into())
 }
 
 // Play once, not a background loop. The embedded PCM lives for the full process.
+#[cfg(target_os = "macos")]
+pub fn ring(on: bool) {
+    if on && !crate::notify::mute_all() {
+        #[link(name = "AppKit", kind = "framework")]
+        unsafe extern "C" { fn NSBeep(); }
+        unsafe { NSBeep() };
+    }
+}
+
 #[cfg(windows)]
 pub fn ring(on: bool) {
     use windows::{
@@ -61,7 +70,7 @@ fn label_devices(rows: &mut [(String, String)]) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 pub fn wire(window: &crate::AppWindow) {
     use oxigram_core::{calls::AudioAction, tr};
     use slint::{ModelRc, SharedString, VecModel};

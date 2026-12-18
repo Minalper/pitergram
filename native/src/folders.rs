@@ -277,6 +277,25 @@ fn submit((me, epoch): (i64, u64), id: i32, revision: u64, change: FolderChange)
 }
 
 pub fn wire(window: &AppWindow) {
+    window.on_reorder_folder(|from, to| {
+        let Some(ui) = ui() else { return };
+        if from <= 0 || to <= 0 || from == to || ui.get_folders_busy() || tg().is_locked()
+            || ui.get_stage() != "ready" || ui.get_space_open() || ui.get_streaming() { return; }
+        let Some((me, epoch)) = with_app(|app| (app.me_id, app.dialogs_epoch)) else { return };
+        let Some(ids) = STATE.with(|s| {
+            let s = s.borrow();
+            (s.owner == me && from.max(to) as usize <= s.list.len())
+                .then(|| s.list.iter().map(|f| f.id).collect::<Vec<_>>())
+        }) else { return };
+        ui.set_folders_busy(true);
+        run(async move { Folder::reorder(tg(), me, &ids, (from-1) as usize, (to-1) as usize).await }, move |result| {
+            if with_app(|app| (app.me_id, app.dialogs_epoch)) != Some((me, epoch)) { return; }
+            let Some(ui) = crate::ui() else { return };
+            ui.set_folders_busy(false);
+            if let Err(err) = result { menus::toast(format::error(&err)); }
+            load();
+        });
+    });
     window.on_manage_folders(|| refresh(true));
     window.on_edit_folder(|index| {
         let Some(ui) = ui() else { return };

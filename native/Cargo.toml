@@ -1,6 +1,6 @@
 [package]
 name = "oxigram-native"
-version = "0.7.0"
+version = "0.7.1"
 description = "Pitergram with a native window: no WebView"
 authors = ["Timon2306"]
 license = "MIT"

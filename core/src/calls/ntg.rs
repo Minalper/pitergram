@@ -2,7 +2,6 @@ use super::{AudioAction, Choices, Result, abi::*, error, microphone};
 use grammers_client::tl::{enums, types};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    os::windows::ffi::OsStrExt,
     ptr::null,
     sync::OnceLock,
 };
@@ -12,11 +11,31 @@ type Handle = *mut c_void;
 type Signal = unsafe extern "C" fn(Handle, i64, *const u8, usize, Handle);
 type State = unsafe extern "C" fn(Handle, i64, Connection, Handle);
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn dlopen(name: *const c_char, flags: i32) -> Handle;
+    #[link_name = "dlsym"]
+    fn symbol(lib: Handle, name: *const u8) -> *const c_void;
+    #[link_name = "dlclose"]
+    fn close(lib: Handle) -> i32;
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn library_path() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    let contents = exe.parent().filter(|d| d.ends_with("Contents/MacOS"))
+        .and_then(|d| d.parent()).ok_or(std::io::ErrorKind::NotFound)?;
+    Ok(contents.join("Frameworks/libntgcalls.dylib"))
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(path: *const u16, file: Handle, flags: u32) -> Handle;
-    fn GetProcAddress(lib: Handle, name: *const u8) -> *const c_void;
-    fn FreeLibrary(lib: Handle) -> i32;
+    #[link_name = "GetProcAddress"]
+    fn symbol(lib: Handle, name: *const u8) -> *const c_void;
+    #[link_name = "FreeLibrary"]
+    fn close(lib: Handle) -> i32;
 }
 
 macro_rules! exports {
@@ -25,8 +44,8 @@ macro_rules! exports {
         impl Api {
             unsafe fn bind(lib: Handle) -> Result<Self> {
                 Ok(Self { $($name: {
-                    let p = unsafe { GetProcAddress(lib,concat!("ntg_",stringify!($name),"\0").as_ptr()) };
-                    if p.is_null() { return Err(error("Incompatible ntgcalls.dll")); }
+                    let p = unsafe { symbol(lib,concat!("ntg_",stringify!($name),"\0").as_ptr()) };
+                    if p.is_null() { return Err(error("Incompatible NTgCalls library")); }
                     unsafe { std::mem::transmute::<*const c_void,$ty>(p) }
                 },)* })
             }
@@ -63,13 +82,22 @@ fn api() -> Result<&'static Api> {
     if let Some(api) = API.get() {
         return Ok(api);
     }
-    let path = std::env::current_exe()?.with_file_name("ntgcalls.dll");
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     unsafe {
-        // LOAD_LIBRARY_SEARCH_SYSTEM32: never resolve dependencies from CWD/PATH.
-        let lib = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x800);
+        #[cfg(windows)]
+        let lib = {
+            use std::os::windows::ffi::OsStrExt;
+            let path = std::env::current_exe()?.with_file_name("ntgcalls.dll");
+            let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+            LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x800)
+        };
+        #[cfg(target_os = "macos")]
+        let lib = {
+            use std::os::unix::ffi::OsStrExt;
+            let path = CString::new(library_path()?.as_os_str().as_bytes()).map_err(|_| error("Invalid bundle path"))?;
+            dlopen(path.as_ptr(), 2 | 4 | 0x100) // RTLD_NOW | LOCAL | FIRST
+        };
         if lib.is_null() {
-            return Err(error("Place ntgcalls.dll v3.0.7 beside Pitergram.exe"));
+            return Err(error("Cannot load bundled NTgCalls 3.0.7"));
         }
         let result = Api::bind(lib).and_then(|api| {
             let p = (api.get_version)();
@@ -79,11 +107,11 @@ fn api() -> Result<&'static Api> {
             Ok(api)
         });
         if result.is_err() {
-            FreeLibrary(lib);
+            close(lib);
         }
         let api = result?;
         if API.set(api).is_err() {
-            FreeLibrary(lib);
+            close(lib);
         }
         Ok(API.get().unwrap())
     }

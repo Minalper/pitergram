@@ -392,6 +392,10 @@ fn clipboard_files() -> Vec<PathBuf> {
 #[cfg(not(windows))]
 fn clipboard_files() -> Vec<PathBuf> {
     let Ok(mut clipboard) = arboard::Clipboard::new() else { return Vec::new() };
+    #[cfg(target_os = "macos")]
+    if let Ok(files) = clipboard.get().file_list() {
+        if !files.is_empty() { return files; }
+    }
     let Ok(text) = clipboard.get_text() else { return Vec::new() };
     parse_uri_list(&text)
 }
@@ -510,7 +514,7 @@ fn probe_tick() {
             }
         }
         if let Some(run) = s.running.as_mut() {
-            if let Some(frame) = run.player.frame() {
+            if let Some(frame) = run.player.frame(crate::video::Mode::Normal) {
                 run.frame = Some(frame);
             }
             let duration = run.player.duration();

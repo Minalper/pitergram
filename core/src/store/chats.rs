@@ -110,6 +110,8 @@ pub struct MessageRow {
     pub entities: Vec<Entity>,
     /// The link preview under the text.
     pub web: Option<WebPreview>,
+    #[serde(skip)]
+    pub poll: Option<Box<crate::polls::Poll>>,
     /// Inline buttons under the message (bots, channels), row by row. Not
     /// cached either (see `waveform`); fresh history brings them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -406,6 +408,16 @@ pub fn forget_chat(conn: &mut Connection, peer_id: i64) -> rusqlite::Result<()> 
     tx.commit()
 }
 
+// A poll and a link preview are mutually exclusive. Reuse the encrypted
+// preview column so older clients can still write positional message rows.
+pub(crate) fn set_poll(conn: &Connection, peer_id: i64, id: i32, poll: &crate::polls::Poll) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE messages SET web = enc(?3) WHERE peer_id = ?1 AND id = ?2 AND kind = 'poll'",
+        params![peer_id, id, serde_json::to_string(poll).ok()],
+    )?;
+    Ok(())
+}
+
 /// Replaces the reactions shown under one message.
 pub fn set_reactions(
     conn: &Connection,
@@ -566,7 +578,8 @@ pub fn save_messages(conn: &mut Connection, rows: &[MessageRow]) -> rusqlite::Re
                 encode_reactions(&row.reactions),
                 row.reply_to_id,
                 to_json(&row.entities),
-                row.web.as_ref().map(|web| serde_json::to_string(web).unwrap_or_default()),
+                row.poll.as_ref().and_then(|p| serde_json::to_string(p).ok())
+                    .or_else(|| row.web.as_ref().and_then(|web| serde_json::to_string(web).ok())),
                 row.duration,
                 row.comments,
                 row.keyboard.as_ref().map(|k| serde_json::to_string(k).unwrap_or_default()),
@@ -645,6 +658,13 @@ pub fn load_messages(
     stmt.query_map(
         params![peer_id, before_id.unwrap_or(i32::MAX), limit as i64],
         |row| {
+            let kind: String = row.get(6)?;
+            let preview: Option<String> = row.get(18)?;
+            let (web, poll) = match preview.as_deref() {
+                Some(s) if kind == "poll" => (None, serde_json::from_str(s).ok()),
+                Some(s) => (serde_json::from_str(s).ok(), None),
+                None => (None, None),
+            };
             Ok(MessageRow {
                 id: row.get(0)?,
                 peer_id: row.get(1)?,
@@ -652,7 +672,7 @@ pub fn load_messages(
                 sender_name: row.get(3)?,
                 date: row.get(4)?,
                 text: row.get(5)?,
-                kind: row.get(6)?,
+                kind,
                 outgoing: row.get(7)?,
                 edited: row.get(8)?,
                 image_w: row.get(9)?,
@@ -664,9 +684,8 @@ pub fn load_messages(
                 reactions: decode_reactions(&row.get::<_, String>(15)?),
                 reply_to_id: row.get(16)?,
                 entities: serde_json::from_str(&row.get::<_, String>(17)?).unwrap_or_default(),
-                web: row
-                    .get::<_, Option<String>>(18)?
-                    .and_then(|text| serde_json::from_str(&text).ok()),
+                web,
+                poll,
                 duration: row.get(19)?,
                 comments: row.get(20)?,
                 keyboard: row.get::<_, Option<String>>(21)?.and_then(|s| serde_json::from_str(&s).ok()),
@@ -738,6 +757,7 @@ mod tests {
             track: String::new(),
             buttons: Vec::new(),
             keyboard: None,
+            poll: None,
         }
     }
 
@@ -797,6 +817,27 @@ mod tests {
         assert!(active_keyboard(&rows).is_none());
     }
 
+    #[test]
+    fn cached_poll_replaces_choices_and_clears_on_edit() {
+        let db = store::open(":memory:").unwrap();
+        let mut conn = db.lock().unwrap();
+        let mut row = message(7);
+        row.kind = "poll".into();
+        let mut p = crate::polls::Poll::default();
+        p.question = "Which?".into();
+        p.choices = vec![Default::default(), Default::default()];
+        row.poll = Some(Box::new(p.clone()));
+        save_messages(&mut conn, std::slice::from_ref(&row)).unwrap();
+        let read = |conn: &_| load_messages(conn, row.peer_id, None, 1).unwrap().remove(0);
+        assert_eq!(read(&conn), row);
+        p.choices.remove(0);
+        p.choices[0].chosen = true;
+        set_poll(&conn, row.peer_id, row.id, &p).unwrap();
+        assert_eq!(read(&conn).poll.as_deref(), Some(&p));
+        row.poll = None;
+        save_messages(&mut conn, std::slice::from_ref(&row)).unwrap();
+        assert_eq!(read(&conn), row);
+    }
     #[test]
     fn keyboard_cache_keeps_hide_and_unsupported_keys() {
         let db = store::open(":memory:").unwrap();

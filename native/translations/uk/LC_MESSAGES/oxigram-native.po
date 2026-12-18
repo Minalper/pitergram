@@ -595,6 +595,24 @@ msgstr "Нові повідомлення плавно з’являються, 
 msgid "Rainbow text"
 msgstr "Райдужний текст"
 
+msgid "Quick phrases"
+msgstr "Швидкі фрази"
+
+msgid "Up to 80 characters each. Leave blank to remove."
+msgstr "До 80 символів у кожній. Щоб видалити фразу, залиште поле порожнім."
+
+msgid "Saved"
+msgstr "Збережено"
+
+msgid "Could not save quick phrases"
+msgstr "Не вдалося зберегти швидкі фрази"
+
+msgid "Potato video · 144p / 15 fps"
+msgstr "Режим картоплі · 144p / 15 кадрів/с"
+
+msgid "Comic freezes"
+msgstr "Картопляні зависання"
+
 msgid "Potato bomb"
 msgstr "Картопляна бомба"
 

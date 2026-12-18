@@ -1189,6 +1189,7 @@ mod tests {
             track: String::new(),
             buttons: Vec::new(),
             keyboard: None,
+            poll: None,
             comments: 0,
             grouped_id: None,
             reactions: Vec::new(),
