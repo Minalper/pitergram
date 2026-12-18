@@ -1,91 +1,61 @@
-name: Pitergram Windows x64 + macOS Universal
+name: Recover Pitergram v0.7.1
 on:
   push:
-    tags: ['v*']
+    branches: [recover-0.7.1]
 permissions:
   contents: read
 jobs:
-  macos:
-    uses: ./.github/workflows/macos.yml
-    permissions:
-      contents: write
-  windows:
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    env:
-      CARGO_PROFILE_RELEASE_LTO: 'false'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  arm-call-check:
+    runs-on: macos-26
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check release version
-        shell: bash
+          ref: a77989d444ae99483ef8cec835ebb5ee623c6575
+      - name: Verify NTgCalls arm64 ABI without network calls
         run: |
-          version=$(python -c 'import tomllib; print(tomllib.load(open("native/Cargo.toml", "rb"))["package"]["version"])')
-          tag="v$version"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Test Windows release
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! cargo test --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native -- --test-threads=1 2>&1 | tee tests.log; then
-            grep -E '(^error|FAILED|panicked at|^  (left|right):|^assertion)' tests.log | cut -c1-300 | while read -r msg; do echo "::error::${msg//%/%25}"; done
-            exit 1
-          fi
-      - run: cargo build --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-native
-      - name: Package installer and portable ZIP
-        run: |
-          $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
-          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
-          Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
-          python packaging/windows.py target/release/oxigram-native.exe ntg.zip
-      - name: Verify Windows installer upgrade from 0.7.0
-        shell: pwsh
-        run: |
-          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.7.0.exe'
-          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.7.0/pitergram-windows-x64-0.7.0-setup.exe' -OutFile $old
-          if ((Get-FileHash $old).Hash -ne 'acc5863a0c1949934169aec5c8c46f32807c44255f121d6f4c72774b82c0942e') { throw 'Unexpected baseline installer' }
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
-          $exe = Join-Path $dir 'Pitergram.exe'
-          $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
-          foreach ($setup in @($old, $new)) {
-            $proc = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
-            if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
-          }
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'target/release/oxigram-native.exe').Hash) { throw 'Installed binary mismatch' }
-          if ((Test-Path "$dir\portable") -or !(Test-Path "$dir\ntgcalls.dll")) { throw 'Invalid installation' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-dist
-          path: target/pitergram/*
-          if-no-files-found: error
-          retention-days: 5
+          test "$(uname -m)" = arm64
+          curl -fsSL --retry 3 https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.macos-arm64-shared_libs.zip -o ntgcalls.zip
+          echo '3977496e1e497924991fec215d32fdf3c35545959f4bb622fefb6bd6467d9b70  ntgcalls.zip' | shasum -a 256 -c -
+          unzip -q ntgcalls.zip lib/libntgcalls.dylib
+          python3 packaging/check_mac_calls.py lib/libntgcalls.dylib
   publish:
-    needs: [windows, macos]
+    needs: arm-call-check
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
+          ref: a77989d444ae99483ef8cec835ebb5ee623c6575
+      - name: Verify tagged build archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Minalper/pitergram/git/ref/tags/v0.7.1 --jq .object.sha)" = "$(git rev-parse HEAD)"
+          test "$(gh api repos/Minalper/pitergram/releases/latest --jq .tag_name)" = v0.7.0
+          fetch() {
+            gh api "repos/Minalper/pitergram/actions/artifacts/$1/zip" > "$2.zip"
+            echo "$3  $2.zip" | sha256sum -c -
+            unzip -q "$2.zip" -d "artifacts/$2-dist"
+          }
+          mkdir artifacts
+          fetch 17223501679 mac 4d77045b1bb18521a7a3b5e72244e537db8a05c37a530ee91f776b293e2a9977
+          fetch 17219928531 windows a22a70f752b5e661135c8cd11215f319380ed04cd30b454a5b6e45d3f1dcae72
       - name: Verify both manifests and publish one release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
+          version=0.7.1
           mkdir dist
           for os in windows mac; do
             (cd "artifacts/$os-dist" && sha256sum -c SHA256SUMS.txt)
           done
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          gh release create "v0.7.1" dist/* --verify-tag --latest --title "Pitergram v0.7.1" --notes-file CHANGELOG.md
