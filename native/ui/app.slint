@@ -121,6 +121,8 @@ export struct ProfileLine {
     label: string,
 }
 
+export struct GroupMember { label: string, remove: bool, ban: bool, unban: bool, promote: bool, demote: bool }
+
 export struct SharedTab {
     kind: string,
     label: string,
@@ -588,8 +590,8 @@ component DialogRow inherits Rectangle {
     property <color> soft: root.item.active ? #ffffffbf : Theme.dim;
 
     HorizontalLayout {
-        x: Theme.chaos ? 9px * sin(Theme.phase * 3deg + root.y / 1px * 1deg) : 0px;
-        y: Theme.chaos ? 6px * cos(Theme.phase * 4deg + root.y / 1px * 1deg) : 0px;
+        x: Theme.chaos ? 24px * sin(Theme.phase * 5deg + root.y / 1px * 1deg) : 0px;
+        y: Theme.chaos ? 14px * cos(Theme.phase * 7deg + root.y / 1px * 1deg) : 0px;
         width: parent.width; height: parent.height;
         padding-left: 10px;
         padding-right: 10px;
@@ -1592,7 +1594,7 @@ component MessageView inherits VerticalLayout {
         }
     }
     property <float> enter: Theme.arrival-id == root.m.id && Theme.motion ? Theme.arrival : 0;
-    property <length> drift: Theme.chaos ? 14px * sin(Theme.phase * 3deg + mod(root.m.id, 36) * 70deg) : 0px;
+    property <length> drift: Theme.chaos ? 36px * sin(Theme.phase * 6deg + mod(root.m.id, 36) * 70deg) : 0px;
     property <color> ink: Theme.ink(root.m.id, root.m.outgoing && !Theme.flat ? Theme.text-out : Theme.text);
     if !root.m.service && !root.m.hidden: HorizontalLayout {
         alignment: root.m.outgoing && !Theme.flat ? end : start;
@@ -2881,7 +2883,18 @@ component MicrophoneChoice inherits Rectangle {
     }
 }
 
+export struct ProfileTint { id: int, tint: color }
+
 component SettingsPanel inherits Rectangle {
+    in property <image> banner;
+    in property <bool> has-banner;
+    in property <bool> banner-busy;
+    in property <[ProfileTint]> profile-colors;
+    in property <int> profile-color: -1;
+    in property <bool> color-busy;
+    callback pick-banner(bool);
+    callback change-color(int);
+    callback start-joke(string);
     callback open-space();
     in-out property <string> page: "main";
     // "Язык": the current choice
@@ -3010,9 +3023,15 @@ component SettingsPanel inherits Rectangle {
                 spacing: 4px;
                 padding-top: 8px;
                 padding-bottom: 8px;
-                HorizontalLayout {
-                    alignment: center;
+                Rectangle {
+                    height: 112px;
+                    border-radius: 12px;
+                    clip: true;
+                    background: root.profile-color >= 0 ? root.profile-colors[root.profile-color].tint : transparent;
+                    if root.has-banner: Image { source: root.banner; image-fit: cover; }
                     Avatar {
+                        x: (parent.width - self.width) / 2;
+                        y: 8px;
                         size: 96px;
                         initial: root.initial;
                         tint: root.tint;
@@ -3039,6 +3058,42 @@ component SettingsPanel inherits Rectangle {
                     color: Theme.accent;
                     font-size: 13px;
                     horizontal-alignment: center;
+                }
+            }
+
+            if root.page == "main": SettingsCard {
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    Text { text: @tr("Telegram profile color"); color: Theme.text; font-size: 14px; }
+                    if root.profile-colors.length > 0: Rectangle {
+                        height: ceil(root.profile-colors.length / 8) * 34px;
+                        for choice[i] in root.profile-colors: Rectangle {
+                            x: mod(i, 8) * parent.width / 8 + 2px;
+                            y: floor(i / 8) * 34px;
+                            width: 29px; height: 29px; border-radius: 15px;
+                            background: choice.tint;
+                            border-width: root.profile-color == i ? 3px : swatch.has-hover ? 2px : 0px;
+                            border-color: Theme.text;
+                            swatch := TouchArea {
+                                enabled: !root.color-busy && root.profile-color != i;
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: @tr("Profile color {}", i + 1);
+                                accessible-action-default => { root.change-color(i); }
+                                clicked => { root.change-color(i); }
+                            }
+                        }
+                    }
+                    if root.profile-color >= 0 || root.profile-colors.length == 0: Button {
+                        kind: "link";
+                        enabled: !root.color-busy;
+                        text: root.color-busy ? "…" : root.profile-colors.length == 0 ? @tr("Load colors") : @tr("Reset color");
+                        clicked => { root.change-color(root.profile-colors.length == 0 ? -2 : -1); }
+                    }
+                    Text { text: @tr("Banner image stays in this device’s cache. Clearing the cache removes it."); wrap: word-wrap; color: Theme.dim; font-size: 13px; }
+                    Button { kind: "ghost"; enabled: !root.banner-busy; text: @tr("Choose banner"); clicked => { root.pick-banner(false); } }
+                    if root.has-banner: Button { kind: "link"; enabled: !root.banner-busy; text: @tr("Remove banner"); clicked => { root.pick-banner(true); } }
                 }
             }
 
@@ -3432,8 +3487,10 @@ component SettingsPanel inherits Rectangle {
                         kind: Theme.chaos ? "primary" : "ghost";
                         clicked => { Theme.chaos = !Theme.chaos; }
                     }
+                    Button { text: @tr("Potato bomb"); clicked => { root.start-joke("bomb"); } }
+                    Button { text: @tr("Angry math teacher"); clicked => { root.start-joke("math"); } }
                     Text {
-                        text: @tr("Esc turns both off. Restart and the potatoes go back to sleep.");
+                        text: @tr("Esc stops all jokes. Restart and the potatoes go back to sleep.");
                         color: Theme.dim; font-size: 13px; wrap: word-wrap;
                     }
                 }
@@ -3875,13 +3932,60 @@ export component AppWindow inherits Window {
     in-out property <string> invite-bot-name;
     in-out property <bool> invite-bot-busy;
     in-out property <int> invite-bot-epoch;
+    in-out property <bool> group-open;
+    in-out property <int> group-epoch;
+    in-out property <int> group-tab;
+    in-out property <bool> group-busy;
+    in-out property <string> group-query;
+    in-out property <string> group-username;
+    in-out property <string> group-title;
+    in-out property <string> group-about;
+    in-out property <string> group-link;
+    in-out property <[GroupMember]> group-rows;
+    in property <bool> group-invite;
+    in property <bool> group-export;
+    in property <bool> group-edit;
+    in property <bool> group-permissions;
+    in property <bool> group-allow-invites;
+    in property <bool> group-allow-pins;
+    in property <bool> group-can-ban;
+    in property <bool> group-kicked;
+    in property <bool> group-more;
+    in property <bool> group-hidden;
+    in property <int> group-page;
+    callback group-load(bool, int);
+    callback group-action(string, int);
+    callback group-discard();
+    public function close-group() {
+        root.group-open = false;
+        root.group-epoch += 1;
+        root.group-busy = false;
+        root.group-tab = 0;
+        root.group-query = "";
+        root.group-username = "";
+        root.group-title = "";
+        root.group-about = "";
+        root.group-link = "";
+        root.group-rows = [];
+        root.group-discard();
+    }
     callback invite-bot();
     public function clear-invite-bot() {
         root.invite-bot-name = "";
         root.invite-bot-busy = false;
         root.invite-bot-epoch += 1;
+        root.block-state = "";
+        if (root.group-open) { root.close-group(); }
     }
-    changed info-open => { if (!root.info-open) { root.clear-invite-bot(); } }
+    callback group-context();
+    callback block-context();
+    callback toggle-block();
+    in-out property <string> block-state;
+    changed info-open => {
+        if (!root.info-open) { root.clear-invite-bot(); }
+        else { root.group-context(); root.block-context(); }
+    }
+    changed invite-bot-epoch => { if (root.info-open) { root.group-context(); root.block-context(); } }
     in property <[ProfileLine]> info-lines;
     in property <[SharedTab]> info-media-tabs;
     in-out property <string> info-media-kind;
@@ -3957,6 +4061,17 @@ export component AppWindow inherits Window {
 
     // Settings
     in-out property <bool> settings-open;
+    in-out property <int> banner-epoch;
+    callback banner-context();
+    changed settings-open => { root.banner-context(); }
+    in property <image> banner;
+    in property <bool> has-banner;
+    in property <bool> banner-busy;
+    in property <[ProfileTint]> profile-colors;
+    in property <int> profile-color: -1;
+    in property <bool> color-busy;
+    callback pick-banner(bool);
+    callback change-color(int);
     // "main", "notifications", "data", "general" or "about"
     in-out property <string> settings-page: "main";
     in property <string> me-username;
@@ -4057,9 +4172,45 @@ export component AppWindow inherits Window {
         }
     }
     Timer {
-        interval: 50ms;
-        running: root.stage == "ready" && (Theme.chaos || Theme.rainbow);
-        triggered => { Theme.phase = mod(Theme.phase + 4, 360); }
+        interval: Theme.chaos ? 25ms : 50ms;
+        running: root.jokes-allowed && (Theme.chaos || Theme.rainbow);
+        triggered => { Theme.phase = mod(Theme.phase + (Theme.chaos ? 3 : 4), 360); }
+    }
+    out property <bool> jokes-allowed: root.stage == "ready" && !root.streaming && !root.space-open && root.chat-password-mode == "";
+    out property <string> joke;
+    in-out property <image> joke-frame;
+    callback shatter();
+    private property <int> joke-tick;
+    private property <int> quiz;
+    changed jokes-allowed => { if (!root.jokes-allowed) { root.clear-jokes(); } }
+    changed account-slot => { root.clear-jokes(); }
+    public function start-joke(kind: string) {
+        if (!root.jokes-allowed || root.joke != "") { return; }
+        root.settings-open = false;
+        root.quiz = mod(root.quiz + 1, 72);
+        root.joke-tick = 0;
+        root.joke = kind;
+        keys.focus();
+    }
+    function finish-joke() {
+        root.joke = "";
+        root.joke-frame = empty-frame;
+        if (root.jokes-allowed) { keys.focus(); }
+    }
+    private property <image> empty-frame;
+    public function clear-jokes() {
+        Theme.rainbow = false;
+        Theme.chaos = false;
+        if (root.joke != "") { root.finish-joke(); }
+    }
+    Timer {
+        interval: 25ms;
+        running: root.jokes-allowed && root.joke == "bomb";
+        triggered => {
+            root.joke-tick += 1;
+            if (root.joke-tick == 48) { root.shatter(); }
+            if (root.joke-tick >= 100) { root.finish-joke(); }
+        }
     }
     public function focus-composer() {
         composer.focus();
@@ -4335,6 +4486,11 @@ export component AppWindow inherits Window {
         height: root.height;
         capture-key-pressed(event) => {
             if (root.streaming || root.space-visible) { return accept; }
+            if (event.text == Key.Escape && (root.joke != "" || Theme.chaos || Theme.rainbow)) {
+                root.clear-jokes();
+                return accept;
+            }
+            if (root.joke != "") { return root.joke == "math" ? reject : accept; }
             // Space pauses a video in the viewer; Left/Right switches media.
             if (event.text == " " && root.viewer-open && root.viewer-video) {
                 root.viewer-toggle-play();
@@ -4410,11 +4566,6 @@ export component AppWindow inherits Window {
                 root.edit-last();
                 return accept;
             }
-            if (event.text == Key.Escape && (Theme.chaos || Theme.rainbow)) {
-                Theme.chaos = false;
-                Theme.rainbow = false;
-                return accept;
-            }
             if (event.text != Key.Escape) {
                 return reject;
             }
@@ -4434,6 +4585,8 @@ export component AppWindow inherits Window {
                 root.proxy-open = false;
             } else if (root.confirm-open) {
                 root.confirm-done(false);
+            } else if (root.group-open) {
+                root.close-group();
             } else if (root.folders-open) {
                 root.folders-open = false;
             } else if (root.forward-open) {
@@ -4856,7 +5009,7 @@ export component AppWindow inherits Window {
                 visible: root.chat-open;
                 // Pinned to the left edge: with a width of its own and no x,
                 // Slint would centre it in the pane.
-                x: (Theme.motion ? 22px * root.entering * root.entering : 0px) + (Theme.chaos ? 9px * sin(Theme.phase * 2deg) : 0px);
+                x: (Theme.motion ? 22px * root.entering * root.entering : 0px) + (Theme.chaos ? 20px * sin(Theme.phase * 3deg) : 0px);
                 width: parent.width - (root.info-open && root.info-docked ? root.info-width : 0px);
                 Rectangle {
                     height: 52px;
@@ -6180,7 +6333,7 @@ export component AppWindow inherits Window {
                                 Icon {
                                     visible: !parent.mic;
                                     x: 11px + 4px * root.typing-pulse;
-                                    y: 10px - 3px * root.typing-pulse + (Theme.chaos ? 9px * cos(Theme.phase * 5deg) : 0px);
+                                    y: 10px - 3px * root.typing-pulse + (Theme.chaos ? 22px * cos(Theme.phase * 5deg) : 0px);
                                     size: 20px;
                                     tint: Theme.accent-text;
                                     commands: "M3 20.5v-7l10-1.5-10-1.5v-7L22 12 3 20.5z";
@@ -6371,6 +6524,12 @@ export component AppWindow inherits Window {
                                 clicked => { root.manage-chat-password(); }
                             }
                         }
+                        if root.block-state != "" && root.stage == "ready" && !root.space-open: Button {
+                            kind: "ghost";
+                            enabled: root.block-state != "busy" && root.chat-password-mode == "";
+                            text: root.block-state == "busy" ? "…" : root.block-state == "retry" ? @tr("Check block status") : root.block-state == "blocked" ? @tr("Unblock user") : @tr("Block user");
+                            clicked => { root.toggle-block(); }
+                        }
                         if root.info-can-mute: Rectangle {
                             height: 48px;
                             background: info-mute.has-hover ? Theme.hover : transparent;
@@ -6413,6 +6572,11 @@ export component AppWindow inherits Window {
                                 text: root.invite-bot-busy ? "…" : @tr("Add bot");
                                 enabled: root.invite-bot-name != "" && !root.invite-bot-busy;
                                 clicked => { root.invite-bot(); }
+                            }
+                            Button {
+                                text: @tr("Manage group"); kind: "ghost";
+                                enabled: !root.invite-bot-busy;
+                                clicked => { root.group-load(false, 0); }
                             }
                         }
                         if root.info-error != "": Rectangle {
@@ -6744,6 +6908,15 @@ export component AppWindow inherits Window {
 
     // ---- Settings: a column over the chat list, like Telegram Web
     if root.settings-open: SettingsPanel {
+        banner: root.banner;
+        has-banner: root.has-banner;
+        banner-busy: root.banner-busy;
+        profile-colors: root.profile-colors;
+        profile-color: root.profile-color;
+        color-busy: root.color-busy;
+        pick-banner(remove) => { root.pick-banner(remove); }
+        change-color(id) => { root.change-color(id); }
+        start-joke(kind) => { root.start-joke(kind); }
         open-space => { root.space-action("open", -1); }
         open-url(url) => {
             root.open-link(url);
@@ -7373,6 +7546,91 @@ export component AppWindow inherits Window {
     }
 
     // ---- Confirmation
+    if root.group-open && root.info-open && root.chat-open && !root.space-open && root.stage == "ready": Modal {
+        width: root.width; height: root.height; box-width: 568px;
+        title: @tr("Manage group");
+        close => { root.close-group(); }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: @tr("Members"); kind: root.group-tab == 0 ? "primary" : "ghost"; clicked => { root.group-tab = 0; } }
+            if root.group-invite || root.group-export: Button { text: @tr("Invite"); kind: root.group-tab == 1 ? "primary" : "ghost"; clicked => { root.group-tab = 1; } }
+            if root.group-edit || root.group-permissions: Button { text: @tr("Settings"); kind: root.group-tab == 2 ? "primary" : "ghost"; clicked => { root.group-tab = 2; } }
+        }
+        if root.group-busy: Text { text: @tr("Loading…"); color: Theme.dim; }
+        if root.group-tab == 0 && !root.group-busy: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Field {
+                    horizontal-stretch: 1;
+                    placeholder: root.group-kicked ? @tr("Banned users") : @tr("Members");
+                    text <=> root.group-query;
+                    accepted(value) => { root.group-load(root.group-kicked, 0); }
+                }
+                Button { width: 100px; text: @tr("Search"); clicked => { root.group-load(root.group-kicked, 0); } }
+                if root.group-can-ban: Button {
+                    width: 164px; kind: "ghost";
+                    text: root.group-kicked ? @tr("Members") : @tr("Banned users");
+                    clicked => { root.group-query = ""; root.group-load(!root.group-kicked, 0); }
+                }
+            }
+            if root.group-rows.length == 0: Text { text: root.group-hidden ? @tr("Member list is hidden") : @tr("No results"); color: Theme.dim; }
+            if root.group-rows.length > 0: ListView {
+                height: min(286px, max(144px, root.height - 310px));
+                for row[i] in root.group-rows: Rectangle {
+                    height: row.remove || row.ban || row.unban || row.promote || row.demote ? 76px : 38px;
+                    Text { y: 0px; height: 32px; width: parent.width; text: row.label; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                    HorizontalLayout {
+                        y: 32px; width: parent.width; spacing: 6px;
+                        if row.remove: Button { kind: "ghost"; text: @tr("Remove"); clicked => { root.group-action("remove", i); } }
+                        if row.ban: Button { kind: "ghost"; text: @tr("Ban"); clicked => { root.group-action("ban", i); } }
+                        if row.unban: Button { kind: "ghost"; text: @tr("Unban"); clicked => { root.group-action("unban", i); } }
+                        if row.promote: Button { kind: "ghost"; text: @tr("Promote"); clicked => { root.group-action("promote", i); } }
+                        if row.demote: Button { kind: "ghost"; text: @tr("Demote"); clicked => { root.group-action("demote", i); } }
+                    }
+                }
+            }
+            if root.group-page > 0 || root.group-more: HorizontalLayout {
+                spacing: 6px;
+                Button { kind: "link"; text: @tr("Previous"); enabled: root.group-page > 0; clicked => { root.group-load(root.group-kicked, root.group-page - 1); } }
+                Button { kind: "link"; text: @tr("Next"); enabled: root.group-more; clicked => { root.group-load(root.group-kicked, root.group-page + 1); } }
+            }
+        }
+        if root.group-tab == 1 && !root.group-busy: VerticalLayout {
+            spacing: 10px;
+            if root.group-invite: HorizontalLayout {
+                spacing: 6px;
+                Field { horizontal-stretch: 1; placeholder: "@username"; text <=> root.group-username; accepted(value) => { root.group-action("invite", 0); } }
+                Button { width: 164px; text: @tr("Invite"); enabled: root.group-username != ""; clicked => { root.group-action("invite", 0); } }
+            }
+            if root.group-export: Button { kind: "ghost"; text: @tr("Create single-use invite link"); clicked => { root.group-action("link", 0); } }
+            if root.group-link != "": TextInput { height: 40px; text: root.group-link; read-only: true; single-line: true; color: Theme.accent; }
+            if root.group-link != "": Button { kind: "ghost"; text: @tr("Copy link"); clicked => { root.copy-text(root.group-link); } }
+        }
+        if root.group-tab == 2 && !root.group-busy: VerticalLayout {
+            spacing: 10px;
+            if root.group-edit: HorizontalLayout {
+                spacing: 6px;
+                Field { horizontal-stretch: 1; text <=> root.group-title; placeholder: @tr("Group name"); }
+                Button { width: 190px; text: @tr("Save name"); clicked => { root.group-action("title", 0); } }
+            }
+            if root.group-edit: HorizontalLayout {
+                spacing: 6px;
+                Field { horizontal-stretch: 1; text <=> root.group-about; placeholder: @tr("Description"); }
+                Button { width: 190px; text: @tr("Save description"); clicked => { root.group-action("about", 0); } }
+            }
+            if root.group-permissions: Button {
+                kind: "ghost"; text: root.group-allow-invites ? @tr("Stop members inviting people") : @tr("Allow members to invite people");
+                clicked => { root.group-action("invites", 0); }
+            }
+            if root.group-permissions: Button {
+                kind: "ghost"; text: root.group-allow-pins ? @tr("Stop members pinning messages") : @tr("Allow members to pin messages");
+                clicked => { root.group-action("pins", 0); }
+            }
+        }
+        Button { kind: "link"; text: @tr("Close"); clicked => { root.close-group(); } }
+    }
+
     if root.confirm-open && (root.confirm-locked ? root.stage == "locked" : root.stage == "ready"): Modal {
         width: root.width;
         height: root.height;
@@ -8354,6 +8612,73 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.jokes-allowed && root.joke != "": Rectangle {
+        width: root.width; height: root.height;
+        TouchArea { scroll-event(event) => { return accept; } }
+        if root.joke == "bomb" && root.joke-tick < 48: Rectangle {
+            width: 180px; height: 180px;
+            x: (root.width - self.width) / 2 + 5px * sin(root.joke-tick * 70deg);
+            Image { source: @image-url("potato-bomb.svg"); }
+            Rectangle {
+                width: mod(root.joke-tick, 4) < 2 ? 22px : 15px; height: self.width; border-radius: self.width / 2;
+                x: 154px - min(38, root.joke-tick) * 1.72px - self.width / 2;
+                y: 17px + max(0, root.joke-tick - 38) * 2px - self.height / 2;
+                background: #ff6722;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #ffef69; }
+            }
+        }
+        if root.joke-frame.width > 0: blast := Rectangle {
+            background: #21192c; clip: true;
+            property <float> t: (root.joke-tick - 48) / 52;
+            // Adjacent tiles share exact physical pixel boundaries, including at fractional DPI.
+            for i in 60: Image {
+                property <int> tile-x: mod(i, 10);
+                property <int> tile-y: floor(i / 10);
+                property <float> speed: 0.7 + mod(i * 37, 23) / 32;
+                source: root.joke-frame; image-fit: fill;
+                source-clip-x: floor(self.tile-x * self.source.width / 10);
+                source-clip-y: floor(self.tile-y * self.source.height / 6);
+                source-clip-width: floor((self.tile-x + 1) * self.source.width / 10) - self.source-clip-x;
+                source-clip-height: floor((self.tile-y + 1) * self.source.height / 6) - self.source-clip-y;
+                width: root.width / 10; height: root.height / 6;
+                x: self.width * (self.tile-x + (self.tile-x - 4.5) * self.speed * blast.t * 2);
+                y: self.height * (self.tile-y + (self.tile-y - 4) * self.speed * blast.t * 2 + 18 * blast.t * blast.t);
+            }
+            if self.t < 0.14: Rectangle { background: #ffcd66; opacity: 0.85 - blast.t * 6; }
+        }
+        if root.joke == "math": lesson := Rectangle {
+            background: #101324cc;
+            property <int> a: 2 + mod(root.quiz * 5, 9);
+            property <int> b: 2 + mod(root.quiz * 3, 8);
+            property <string> result;
+            function check() {
+                self.result = answer.text == "" + (self.a + self.b) ? @tr("Correct!") : @tr("Try again!");
+                answer.grab-focus();
+            }
+            Rectangle {
+                width: 360px; height: 424px; background: Theme.menu; border-radius: 18px;
+                VerticalLayout {
+                    padding: 16px; spacing: 8px;
+                    Image { source: @image-url("teacher.svg"); height: 180px; image-fit: contain; }
+                    Text {
+                        text: lesson.a + " + " + lesson.b + " = ?"; font-size: 30px; font-weight: 700;
+                        horizontal-alignment: center; color: Theme.text;
+                    }
+                    answer := Field {
+                        placeholder: @tr("Your answer"); init => { self.grab-focus(); }
+                        accepted => { lesson.check(); }
+                        edited => { lesson.result = ""; }
+                    }
+                    Text { text: lesson.result; height: 26px; horizontal-alignment: center; color: Theme.text; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Button { text: @tr("Close"); kind: "ghost"; clicked => { root.finish-joke(); } }
+                        Button { text: @tr("Check"); clicked => { lesson.check(); } }
+                    }
+                }
+            }
+        }
+    }
     if root.toast != "": Rectangle {
         y: root.height - 90px;
         x: (root.width - self.width) / 2;

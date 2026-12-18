@@ -595,6 +595,183 @@ msgstr "Нові повідомлення плавно з’являються, 
 msgid "Rainbow text"
 msgstr "Райдужний текст"
 
+msgid "Potato bomb"
+msgstr "Картопляна бомба"
+
+msgid "Angry math teacher"
+msgstr "Зла математичка"
+
+msgid "Your answer"
+msgstr "Твоя відповідь"
+
+msgid "Correct!"
+msgstr "Правильно! Відмінно!"
+
+msgid "Try again!"
+msgstr "Спробуй ще раз!"
+
+msgid "Esc stops all jokes. Restart and the potatoes go back to sleep."
+msgstr "Esc вимикає всі жарти. Після перезапуску картопля знову спить."
+
+msgid "Admin"
+msgstr "Адмін"
+
+msgid "Allow members to invite people"
+msgstr "Дозволити запрошення"
+
+msgid "Allow members to pin messages"
+msgstr "Дозволити закріплення"
+
+msgid "Apply"
+msgstr "Застосувати"
+
+msgid "Ban"
+msgstr "Бан"
+
+msgid "Banned"
+msgstr "Заблоковано"
+
+msgid "Block user"
+msgstr "Заблокувати"
+
+msgid "Block {} on Telegram?"
+msgstr "Заблокувати {} в Telegram?"
+
+msgid "Change your public profile color on Telegram? Premium may be required."
+msgstr "Змінити колір профілю в Telegram? Може знадобитися Premium."
+
+msgid "Check your group permissions and refresh the member list."
+msgstr "Перевірте свої права в групі й оновіть список учасників."
+
+msgid "Choose a JPEG or PNG up to 8 MB and 8 megapixels."
+msgstr "Виберіть JPEG або PNG до 8 МБ і 8 мегапікселів."
+
+msgid "Clear description"
+msgstr "Очистити опис"
+
+msgid "Collectible colors cannot be edited here."
+msgstr "Тут не можна змінити колекційний колір."
+
+msgid "Confirm"
+msgstr "Підтвердити"
+
+msgid "Could not remove the banner."
+msgstr "Не вдалося видалити банер."
+
+msgid "Could not save the banner."
+msgstr "Не вдалося зберегти банер."
+
+msgid "Create single-use invite link"
+msgstr "Створити одноразове посилання"
+
+msgid "Demote"
+msgstr "Зняти права"
+
+msgid "Enter another person's username."
+msgstr "Введіть ім’я користувача іншої людини."
+
+msgid "Group updated."
+msgstr "Групу оновлено."
+
+msgid "Invite"
+msgstr "Запросити"
+
+msgid "Owner"
+msgstr "Власник"
+
+msgid "Promote to admin (invite users)"
+msgstr "Призначити адміном із правом запрошувати учасників"
+
+msgid "Promote to group admin"
+msgstr "Призначити адміністратором групи"
+
+msgid "Restricted"
+msgstr "Обмежено"
+
+msgid "Save description"
+msgstr "Зберегти опис"
+
+msgid "Save name"
+msgstr "Зберегти назву"
+
+msgid "Stop members inviting people"
+msgstr "Заборонити запрошення"
+
+msgid "Stop members pinning messages"
+msgstr "Заборонити закріплення"
+
+msgid "Telegram Premium is required."
+msgstr "Потрібен Telegram Premium."
+
+msgid "Telegram could not add this person. Try an invite link."
+msgstr "Telegram не зміг додати учасника. Спробуйте запросити за посиланням."
+
+msgid "Telegram profile color"
+msgstr "Колір профілю Telegram"
+
+msgid "Unban"
+msgstr "Зняти бан"
+
+msgid "Unblock user"
+msgstr "Розблокувати"
+
+msgid "Unblock {} on Telegram?"
+msgstr "Розблокувати {} в Telegram?"
+
+msgid "Use 1–128 characters for the group name."
+msgstr "Назва групи має містити від 1 до 128 символів."
+
+msgid "Use at most 255 characters for the description."
+msgstr "Опис має містити не більше 255 символів."
+
+msgid "Banned users"
+msgstr "У бані"
+
+msgid "Banner image stays in this device’s cache. Clearing the cache removes it."
+msgstr "Банер видно лише на цьому пристрої. Очищення кешу видалить його."
+
+msgid "Check block status"
+msgstr "Перевірити блокування"
+
+msgid "Choose banner"
+msgstr "Вибрати банер"
+
+msgid "Copy link"
+msgstr "Копіювати посилання"
+
+msgid "Group name"
+msgstr "Назва групи"
+
+msgid "Load colors"
+msgstr "Завантажити кольори"
+
+msgid "Manage group"
+msgstr "Керування групою"
+
+msgid "Member list is hidden"
+msgstr "Список учасників приховано"
+
+msgid "Next"
+msgstr "Далі"
+
+msgid "No results"
+msgstr "Нічого не знайдено"
+
+msgid "Previous"
+msgstr "Назад"
+
+msgid "Profile color {}"
+msgstr "Колір профілю {}"
+
+msgid "Promote"
+msgstr "В адміни"
+
+msgid "Remove banner"
+msgstr "Прибрати банер"
+
+msgid "Reset color"
+msgstr "Скинути колір"
+
 msgid "Potato turbulence"
 msgstr "Картопляна турбулентність"
 

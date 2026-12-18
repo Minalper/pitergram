@@ -21,7 +21,10 @@ mod contacts;
 mod context_menu;
 mod downloads;
 mod drafts;
+mod group_admin;
 mod invite_bot;
+mod jokes;
+mod profile_tools;
 mod network_audit;
 #[cfg(feature = "plugins")]
 mod plugins;
@@ -496,6 +499,9 @@ fn main() {
     chat_password::wire(&ui);
     space::wire(&ui);
     invite_bot::wire(&ui);
+    group_admin::wire(&ui);
+    profile_tools::wire(&ui);
+    jokes::wire(&ui);
     polls::wire(&ui);
     network_audit::wire(&ui);
     #[cfg(windows)]
@@ -685,6 +691,9 @@ fn clear_account_modals(ui: &AppWindow) {
     files::clear(ui);
     space::clear(ui);
     invite_bot::clear(ui);
+    group_admin::clear(ui);
+    profile_tools::clear(ui);
+    jokes::clear(ui);
     polls::clear(ui);
     scheduled::clear(ui);
     proxy::clear(ui);

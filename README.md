@@ -1,9 +1,9 @@
 <p align="center"><img src="native/icons/128x128.png" width="96" alt="Зелёная иконка Pitergram"></p>
 <h1 align="center">Pitergram</h1>
 <p align="center">Для тех, кто хочет читать мемы, пока компьютер занят чем-нибудь ещё. 🥔<br>Неофициальный Telegram для Windows x64 и macOS на Rust и Slint.<br>Форк <a href="https://github.com/Timon2306/oxigram">Oxigram</a> от Timon2306.</p>
-<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.6.2-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.6.2.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
+<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.7.0-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.7.0.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
 
-## Что попробовать в 0.6.2
+## Что попробовать в 0.7.0
 
 - **Пароль чата.** Включи код приложения, затем открой профиль чата и задай другой пароль. После выхода из чата снова потребуется пароль. Сначала удали копию из второго пространства, если она есть. Это блокировка на устройстве: история в локальной базе защищена основным ключом, а шифрование Telegram не меняется. Перед откатом на старую версию сними пароли чатов, иначе старая версия не откроет профиль.
 
@@ -22,7 +22,7 @@
 
 Там же живут шесть акцентных цветов, выбор шрифта и анимации. Если самолётик слишком радуется каждой букве, отключи их. Для своего шрифта сначала установи его в Windows и перезапусти Pitergram.
 
-В **Настройки → Приколы** включай радугу и картофельную турбулентность по отдельности или вместе. Если картошка вышла из-под контроля, жми **Esc**. После перезапуска оба эффекта выключены.
+В **Настройки → Приколы** попробуй усиленную турбулентность. «Картофельная бомба» разбрасывает окно на 60 кусочков, а затем возвращает всё на место. «Злая математичка» внезапно вызывает к доске. Если картошка вышла из-под контроля, жми **Esc**. После перезапуска приколы выключены.
 
 ## Где теперь всё искать?
 

@@ -523,6 +523,23 @@ fn layout_shot() {
         ui.set_stage("ready".into());
         ui.set_info_open(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-chat.png")));
+        if code == "ru" {
+            window.set_size(slint::PhysicalSize::new(640, 480));
+            ui.set_chat_open(true);
+            ui.set_group_invite(true);
+            ui.set_group_export(true);
+            ui.set_group_edit(true);
+            ui.set_group_permissions(true);
+            ui.set_group_can_ban(true);
+            ui.set_group_open(true);
+            for tab in 0..3 {
+                ui.set_group_tab(tab);
+                save(&window, 640, 480, &dir.join(format!("shot-group-{tab}.png")));
+            }
+            crate::group_admin::clear(&ui);
+            assert!(!ui.get_group_open());
+            window.set_size(slint::PhysicalSize::new(1100, 800));
+        }
         ui.set_info_open(false);
         ui.set_saver_options(ModelRc::new(VecModel::from(look.options())));
         ui.set_settings_page("general".into());
@@ -534,6 +551,9 @@ fn layout_shot() {
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-mic.png")));
         ui.set_settings_page("fun".into());
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-fun.png")));
+        window.set_size(slint::PhysicalSize::new(640, 480));
+        save(&window, 640, 480, &dir.join(format!("shot-lang-{code}-fun-compact.png")));
+        window.set_size(slint::PhysicalSize::new(1100, 800));
         ui.set_settings_page("about".into());
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-updates.png")));
         ui.set_settings_page("main".into());

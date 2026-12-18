@@ -595,6 +595,183 @@ msgstr "Новые сообщения плавно появляются, чат�
 msgid "Rainbow text"
 msgstr "Радужный текст"
 
+msgid "Potato bomb"
+msgstr "Картофельная бомба"
+
+msgid "Angry math teacher"
+msgstr "Злая математичка"
+
+msgid "Your answer"
+msgstr "Твой ответ"
+
+msgid "Correct!"
+msgstr "Верно! Пятёрка!"
+
+msgid "Try again!"
+msgstr "Не угадал! Ещё раз!"
+
+msgid "Esc stops all jokes. Restart and the potatoes go back to sleep."
+msgstr "Esc выключает все приколы. После перезапуска картошка снова спит."
+
+msgid "Admin"
+msgstr "Админ"
+
+msgid "Allow members to invite people"
+msgstr "Разрешить приглашения"
+
+msgid "Allow members to pin messages"
+msgstr "Разрешить закрепление"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Ban"
+msgstr "Бан"
+
+msgid "Banned"
+msgstr "Заблокирован"
+
+msgid "Block user"
+msgstr "Заблокировать"
+
+msgid "Block {} on Telegram?"
+msgstr "Заблокировать {} в Telegram?"
+
+msgid "Change your public profile color on Telegram? Premium may be required."
+msgstr "Изменить цвет профиля в Telegram? Может понадобиться Premium."
+
+msgid "Check your group permissions and refresh the member list."
+msgstr "Проверьте свои права в группе и обновите список участников."
+
+msgid "Choose a JPEG or PNG up to 8 MB and 8 megapixels."
+msgstr "Выберите JPEG или PNG до 8 МБ и 8 мегапикселей."
+
+msgid "Clear description"
+msgstr "Очистить описание"
+
+msgid "Collectible colors cannot be edited here."
+msgstr "Здесь нельзя изменить коллекционный цвет."
+
+msgid "Confirm"
+msgstr "Подтвердить"
+
+msgid "Could not remove the banner."
+msgstr "Не удалось удалить баннер."
+
+msgid "Could not save the banner."
+msgstr "Не удалось сохранить баннер."
+
+msgid "Create single-use invite link"
+msgstr "Создать одноразовую ссылку"
+
+msgid "Demote"
+msgstr "Снять права"
+
+msgid "Enter another person's username."
+msgstr "Введите имя пользователя другого человека."
+
+msgid "Group updated."
+msgstr "Группа обновлена."
+
+msgid "Invite"
+msgstr "Пригласить"
+
+msgid "Owner"
+msgstr "Владелец"
+
+msgid "Promote to admin (invite users)"
+msgstr "Назначить админом с правом приглашать участников"
+
+msgid "Promote to group admin"
+msgstr "Назначить администратором группы"
+
+msgid "Restricted"
+msgstr "Ограничен"
+
+msgid "Save description"
+msgstr "Сохранить описание"
+
+msgid "Save name"
+msgstr "Сохранить название"
+
+msgid "Stop members inviting people"
+msgstr "Запретить приглашения"
+
+msgid "Stop members pinning messages"
+msgstr "Запретить закрепление"
+
+msgid "Telegram Premium is required."
+msgstr "Нужен Telegram Premium."
+
+msgid "Telegram could not add this person. Try an invite link."
+msgstr "Telegram не смог добавить участника. Попробуйте пригласить по ссылке."
+
+msgid "Telegram profile color"
+msgstr "Цвет профиля Telegram"
+
+msgid "Unban"
+msgstr "Снять бан"
+
+msgid "Unblock user"
+msgstr "Разблокировать"
+
+msgid "Unblock {} on Telegram?"
+msgstr "Разблокировать {} в Telegram?"
+
+msgid "Use 1–128 characters for the group name."
+msgstr "Название группы должно содержать от 1 до 128 символов."
+
+msgid "Use at most 255 characters for the description."
+msgstr "В описании должно быть не больше 255 символов."
+
+msgid "Banned users"
+msgstr "В бане"
+
+msgid "Banner image stays in this device’s cache. Clearing the cache removes it."
+msgstr "Баннер виден только на этом устройстве. При очистке кэша он удалится."
+
+msgid "Check block status"
+msgstr "Проверить блокировку"
+
+msgid "Choose banner"
+msgstr "Выбрать баннер"
+
+msgid "Copy link"
+msgstr "Скопировать ссылку"
+
+msgid "Group name"
+msgstr "Название группы"
+
+msgid "Load colors"
+msgstr "Загрузить цвета"
+
+msgid "Manage group"
+msgstr "Управление группой"
+
+msgid "Member list is hidden"
+msgstr "Список участников скрыт"
+
+msgid "Next"
+msgstr "Далее"
+
+msgid "No results"
+msgstr "Ничего не найдено"
+
+msgid "Previous"
+msgstr "Назад"
+
+msgid "Profile color {}"
+msgstr "Цвет профиля {}"
+
+msgid "Promote"
+msgstr "В админы"
+
+msgid "Remove banner"
+msgstr "Убрать баннер"
+
+msgid "Reset color"
+msgstr "Сбросить цвет"
+
 msgid "Potato turbulence"
 msgstr "Картофельная турбулентность"
 
