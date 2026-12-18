@@ -270,13 +270,22 @@ fn publish_protected(file: &File, path: &Path) -> io::Result<()> {
                 name.len(),
             );
         }
-        file_info(
+        if fs::symlink_metadata(path).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        // Windows can deny renaming a delete-pending file. Only disarm at
+        // commit, after the full download, and rearm on any failed rename.
+        disposition(file, false)?;
+        if let Err(err) = file_info(
             file,
             FILE_RENAME_INFO,
             info.as_ptr().cast(),
             (info.len() * size_of::<usize>()) as u32,
-        )?;
-        disposition(file, false)
+        ) {
+            disposition(file, true)?;
+            return Err(err);
+        }
+        Ok(())
     }
     #[cfg(target_os = "linux")]
     {
@@ -718,6 +727,20 @@ mod tests {
             .unwrap();
         assert_eq!(status.code(), Some(42));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn protected_failed_rename_still_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("pitergram-missing-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let temp = dir.join("partial.oxipart");
+        let mut file = protected_file(&temp).unwrap();
+        file.write_all(b"complete").unwrap();
+        assert!(publish_protected(&file, &dir.join("missing/out.bin")).is_err());
+        drop(file);
+        assert!(!temp.exists());
         fs::remove_dir(dir).unwrap();
     }
 
