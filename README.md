@@ -85,7 +85,7 @@
 | Участник | Вклад |
 | --- | --- |
 | [Minalper](https://github.com/Minalper) | Основатель Pitergram и руководитель проекта |
-| 🤖 [Hermes Agent](https://github.com/NousResearch/hermes-agent) | ИИ-помощник в разработке, тестировании и сборке релизов |
+| 🥔 [Hermes Agent (@PotatoHermes)](https://github.com/PotatoHermes) | ИИ-помощник в разработке, тестировании и сборке релизов |
 | [Timon2306](https://github.com/Timon2306) | Автор оригинального [Oxigram](https://github.com/Timon2306/oxigram) |
 
 ## Авторы и лицензии
