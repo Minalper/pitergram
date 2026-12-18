@@ -102,8 +102,7 @@ pub struct MessageRow {
     pub reactions: Vec<Reaction>,
     /// The message this one answers, in the same chat.
     pub reply_to_id: Option<i32>,
-    /// A channel post's comments: how many there are, 0 when it has no
-    /// discussion group.
+    /// Positive count, -1 for an empty discussion, 0 if disabled (also old cache rows).
     pub comments: i32,
     /// Formatting and links inside `text` (offsets in UTF-16 units, as in
     /// JavaScript strings).

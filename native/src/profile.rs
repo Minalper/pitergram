@@ -19,6 +19,21 @@ pub fn wire(window: &AppWindow) {
         }
         load();
     });
+    window.on_open_linked_group(|| {
+        let Some(Some(peer)) = with_app(|app| {
+            let ui = app.ui.upgrade()?;
+            if !ui.get_info_open() || !ui.get_info_discussion() || ui.get_stage() != "ready"
+                || ui.get_space_open() || ui.get_streaming() || tg().is_locked()
+            {
+                return None;
+            }
+            let group = app.linked_group.take()?;
+            crate::search::remember_stranger(app, &group);
+            ui.set_info_open(false);
+            Some(group.id)
+        }) else { return };
+        crate::open_chat(peer);
+    });
     window.on_info_media_tab(|kind| {
         let Some(Some((peer, generation))) = with_app(|app| app.chat.map(|p| (p, app.generation))) else {
             return;
@@ -49,6 +64,7 @@ fn load() {
         let title = dialog.map(format::dialog_title).unwrap_or_default();
         let saved = dialog.is_some_and(|d| d.kind == "saved");
         ui.set_info_initial(format::initial(&title).into());
+        ui.set_info_badge(false);
         ui.set_info_title(title.into());
         ui.set_info_color(format::avatar_color(peer));
         ui.set_info_saved(saved);
@@ -56,6 +72,8 @@ fn load() {
         ui.set_info_subtitle(dialog.map(|d| basic_subtitle(d)).unwrap_or_default().into());
         ui.set_info_error(SharedString::new());
         ui.set_info_loading(true);
+        ui.set_info_discussion(false);
+        app.linked_group = None;
         ui.set_info_lines(ModelRc::new(VecModel::from(Vec::<ProfileLine>::new())));
         ui.set_info_media_tabs(ModelRc::new(VecModel::from(Vec::<SharedTab>::new())));
         ui.set_info_media_kind(SharedString::new());
@@ -90,9 +108,12 @@ fn load() {
                         .dialog(peer)
                         .map(|d| (d.bot, format::presence_text(d.presence.as_ref())))
                         .unwrap_or_default();
+                    ui.set_info_badge(has_badge(&info.kind, bot, &info.about));
                     ui.set_info_subtitle(subtitle(&info, bot, seen).into());
                     ui.set_info_lines(ModelRc::new(VecModel::from(lines(&info))));
                     ui.set_info_can_mute(info.kind != "saved");
+                    app.linked_group = info.discussion;
+                    ui.set_info_discussion(app.linked_group.is_some());
                     let tabs = media_tabs(&info.media);
                     let first_kind = tabs.first().map(|t| t.kind.to_string());
                     ui.set_info_media_tabs(ModelRc::new(VecModel::from(tabs)));
@@ -277,6 +298,19 @@ fn birthday(value: &str) -> String {
         },
         _ => value.to_owned(),
     }
+}
+
+fn has_badge(kind: &str, bot: bool, about: &str) -> bool {
+    matches!(kind, "user" | "saved") && !bot
+        && about.split_whitespace().any(|word| word.eq_ignore_ascii_case("#Pitergram"))
+}
+
+#[test]
+fn badge_requires_a_standalone_marker_and_a_person() {
+    assert!(has_badge("user", false, "Hello\n#PiterGram"));
+    assert!(!has_badge("channel", false, "#Pitergram"));
+    assert!(!has_badge("user", true, "#Pitergram"));
+    assert!(!has_badge("user", false, "#PitergramNews"));
 }
 
 fn lines(info: &PeerInfo) -> Vec<ProfileLine> {

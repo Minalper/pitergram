@@ -437,26 +437,63 @@ pub async fn message_file(
     Ok(path_string(path))
 }
 
+fn discussion_target(source: PeerId, peer: &tl::enums::Peer) -> Option<PeerId> {
+    let tl::enums::Peer::Channel(channel) = peer else { return None };
+    PeerId::channel(channel.channel_id).filter(|id| *id != source)
+}
+
+// Raw invoke responses bypass grammers' peer cache. Remember only the linked supergroup.
+async fn discussion_group(
+    handles: &Handles, id: PeerId, chats: &[tl::enums::Chat],
+) -> Option<crate::actions::FoundChat> {
+    let chat = chats.iter().find(|chat| matches!(chat, tl::enums::Chat::Channel(c)
+        if c.megagroup && !c.broadcast && PeerId::channel(c.id) == Some(id)))?;
+    let tl::enums::Chat::Channel(raw) = chat else { return None };
+    if !raw.min && raw.access_hash.is_some() {
+        handles.session.cache_peer(grammers_session::types::PeerInfo::from(chat.clone())).await.ok()?;
+    }
+    let id = dialog_id(id);
+    resolve_peer(handles, id).await.ok()?;
+    let summary = peer_summary(Some(&Peer::from_raw(&handles.client, chat.clone())));
+    Some(crate::actions::FoundChat {
+        id, kind: summary.kind, title: summary.title, photo_id: summary.photo_id,
+        username: None, members: raw.participants_count, joinable: raw.left,
+    })
+}
+
 /// The discussion group of a channel post: the chat and the message in it
 /// that holds the comments to `message_id`.
-pub async fn discussion(tg: &Telegram, peer_id: i64, message_id: i32) -> Result<(i64, i32), UiError> {
+pub async fn discussion(
+    tg: &Telegram, peer_id: i64, message_id: i32,
+) -> Result<(crate::actions::FoundChat, i32), UiError> {
     let handles = tg.chat_handles(peer_id).await?;
     let peer = resolve_peer(&handles, peer_id).await?;
+    let unavailable = || UiError::new("NO_DISCUSSION", "the post has no discussion group");
+    if peer.id.kind() != PeerKind::Channel || message_id <= 0 {
+        return Err(unavailable());
+    }
     let tl::enums::messages::DiscussionMessage::Message(discussion) = handles
         .client
         .invoke(&tl::functions::messages::GetDiscussionMessage { peer: peer.into(), msg_id: message_id })
         .await?;
-    // The first message is the automatic forward of the post that starts the
-    // thread; its chat is the discussion group.
-    let Some(tl::enums::Message::Message(raw)) = discussion.messages.into_iter().next() else {
-        return Err(UiError::new("NO_DISCUSSION", "the post has no discussion group"));
-    };
-    Ok((dialog_id(PeerId::from(raw.peer_id)), raw.id))
+    tg.check_chat(handles.owner, peer_id).await?;
+    // Albums are newest first. Their oldest forwarded message starts the thread.
+    let (id, root) = discussion.messages.iter().rev().find_map(|message| match message {
+        tl::enums::Message::Message(raw) if raw.id > 0 => Some((discussion_target(peer.id, &raw.peer_id)?, raw.id)),
+        _ => None,
+    }).ok_or_else(unavailable)?;
+    let group = discussion_group(&handles, id, &discussion.chats).await.ok_or_else(unavailable)?;
+    Ok((group, root))
 }
 
-/// One page of comments under a channel post (`thread_id` in the discussion
-/// group `peer_id`), newest first. On the first page (`before_id == None`)
-/// the post itself is included at the top of the thread.
+fn append_thread_root(ids: &mut Vec<i32>, thread_id: i32, limit: usize) {
+    // The oldest visible ID is the next cursor. Only prepend the root on the last page.
+    if ids.len() < limit && !ids.contains(&thread_id) {
+        ids.push(thread_id);
+    }
+}
+
+/// One page of comments under a channel post, newest first.
 pub async fn replies(
     tg: &Telegram,
     peer_id: i64,
@@ -495,9 +532,7 @@ pub async fn replies(
             tl::enums::Message::Empty(_) => None,
         })
         .collect();
-    if before_id.is_none() && !ids.contains(&thread_id) {
-        ids.push(thread_id);
-    }
+    append_thread_root(&mut ids, thread_id, limit);
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -741,6 +776,8 @@ pub struct PeerInfo {
     pub common_chats: Option<i32>,
     /// The chat's invite link, when the user may see it.
     pub invite_link: Option<String>,
+    #[serde(skip)]
+    pub discussion: Option<crate::actions::FoundChat>,
     pub muted: bool,
     /// Shared media, files and links in the chat, non-zero counts only.
     pub media: Vec<MediaCount>,
@@ -827,6 +864,7 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
 
     use tl::enums::ChatFull;
     let mut extra = Extra::default();
+    let mut discussion = None;
     let mut participants = Vec::new();
     let (about, members) = match peer_ref.id.kind() {
         PeerKind::User => {
@@ -874,6 +912,15 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                 channel: (&peer_ref).into(),
             };
             let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&request).await?;
+            if let ChatFull::ChannelFull(channel) = &full.full_chat
+                && let Some(id) = channel.linked_chat_id.and_then(PeerId::channel)
+                && id != peer_ref.id
+                && full.chats.iter().any(|c| matches!(c, tl::enums::Chat::Channel(raw)
+                    if raw.broadcast && PeerId::channel(raw.id) == Some(peer_ref.id)))
+            {
+                tg.check_chat(handles.owner, peer_id).await?;
+                discussion = discussion_group(&handles, id, &full.chats).await;
+            }
             peer = profile_chat(&handles.client, full.chats, peer_ref.id)?;
             if matches!(peer, Peer::Group(_)) {
                 let req = tl::functions::channels::GetParticipants {
@@ -949,6 +996,7 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
         birthday: extra.birthday,
         common_chats: extra.common_chats,
         invite_link: extra.invite_link,
+        discussion,
         muted: extra.muted,
         media,
         participants,
@@ -1472,7 +1520,9 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         // the client opens with `messages.getDiscussionMessage`.
         comments: match &message.raw {
             tl::enums::Message::Message(raw) => match &raw.replies {
-                Some(tl::enums::MessageReplies::Replies(replies)) if replies.comments => replies.replies,
+                Some(tl::enums::MessageReplies::Replies(replies)) if raw.post && replies.comments => {
+                    if replies.replies == 0 { -1 } else { replies.replies.max(0) }
+                }
                 _ => 0,
             },
             _ => 0,
@@ -1551,6 +1601,29 @@ pub fn preview(message: &Message) -> String {
         line = format!("[{}]", media::describe(message).kind);
     }
     line
+}
+
+#[test]
+fn discussion_target_requires_a_distinct_channel_peer() {
+    use tl::enums::Peer;
+    let source = PeerId::channel(42).unwrap();
+    let group = Peer::Channel(tl::types::PeerChannel { channel_id: 43 });
+    assert_eq!(discussion_target(source, &group), PeerId::channel(43));
+    assert_eq!(discussion_target(source, &Peer::Chat(tl::types::PeerChat { chat_id: 43 })), None);
+    assert_eq!(discussion_target(source, &Peer::User(tl::types::PeerUser { user_id: 43 })), None);
+    assert_eq!(discussion_target(source, &Peer::Channel(tl::types::PeerChannel { channel_id: 42 })), None);
+}
+
+#[test]
+fn discussion_root_does_not_skip_older_pages() {
+    let mut ids = vec![90, 80];
+    append_thread_root(&mut ids, 5, 2);
+    assert_eq!(ids, [90, 80]);
+    let mut last = vec![70];
+    append_thread_root(&mut last, 5, 2);
+    assert_eq!(last, [70, 5]);
+    append_thread_root(&mut last, 5, 3);
+    assert_eq!(last, [70, 5]);
 }
 
 #[tokio::test]

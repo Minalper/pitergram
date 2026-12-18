@@ -60,7 +60,10 @@ impl crate::App {
         self.allowed = crate::reactions::Allowed::Unknown;
         self.pending_reactions.clear();
         self.menu_target = None;
+        self.linked_group = None;
         if let Some(ui) = self.ui.upgrade() {
+            ui.set_info_discussion(false);
+            ui.set_in_discussion(self.thread.is_some());
             ui.set_chat_protected(self.chat.is_some_and(crate::chat_password::protected));
             ui.set_info_media_items(Default::default());
             ui.set_info_title(Default::default());

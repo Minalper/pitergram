@@ -142,7 +142,7 @@ pub fn wire(window: &AppWindow) {
     // Every change of the composer lands here, typed or set by the program.
     window.on_composer_changed(|text| {
         // An edit shows the message's own text in the field: not a draft.
-        let Some((Some(peer), editing)) = with_app(|app| (app.chat, matches!(app.compose, Compose::Edit(_)))) else {
+        let Some((Some(peer), editing)) = with_app(|app| (app.chat.filter(|_| app.thread.is_none()), matches!(app.compose, Compose::Edit(_)))) else {
             return;
         };
         if !editing {

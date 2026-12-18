@@ -579,7 +579,7 @@ fn go(caption: SharedString, compress: bool) {
         crate::menus::toast(tr!("The caption is longer than 1024 characters"));
         return;
     }
-    let Some(Some((peer, compose))) = with_app(|app| app.chat.map(|peer| (peer, app.compose))) else {
+    let Some(Some((peer, compose, thread))) = with_app(|app| app.chat.map(|peer| (peer, app.compose, app.thread))) else {
         return;
     };
     let reply = match compose {
@@ -634,7 +634,7 @@ fn go(caption: SharedString, compress: bool) {
     st(|s| s.running = None);
 
     let Some(runtime) = RUNTIME.get() else { return };
-    let handle = runtime.spawn(send_all(peer, caption, reply, groups));
+    let handle = runtime.spawn(send_all(peer, caption, reply, thread, groups));
     st(|s| {
         s.send = Some(Active {
             abort: handle.abort_handle(),
@@ -654,10 +654,22 @@ fn post(f: impl FnOnce() + Send + 'static) {
     let _ = slint::invoke_from_event_loop(f);
 }
 
-async fn send_all(peer: i64, caption: String, reply: Option<i32>, groups: Vec<Vec<Job>>) {
+#[test]
+fn all_comment_batches_stay_in_the_thread() {
+    assert_eq!(batch_reply(0, Some(7), Some(5)), Some(7));
+    assert_eq!(batch_reply(0, None, Some(5)), Some(5));
+    assert_eq!(batch_reply(1, Some(7), Some(5)), Some(5));
+    assert_eq!(batch_reply(1, Some(7), None), None);
+}
+
+fn batch_reply(index: usize, reply: Option<i32>, thread: Option<i32>) -> Option<i32> {
+    if index == 0 { reply.or(thread) } else { thread }
+}
+
+async fn send_all(peer: i64, caption: String, reply: Option<i32>, thread: Option<i32>, groups: Vec<Vec<Job>>) {
     for (index, group) in groups.into_iter().enumerate() {
         let text = if index == 0 { caption.clone() } else { String::new() };
-        let reply_to = if index == 0 { reply } else { None };
+        let reply_to = batch_reply(index, reply, thread);
         let tokens: Vec<String> = group.iter().map(|j| j.token.clone()).collect();
         match send_group(peer, group, text, reply_to).await {
             Ok(rows) => post(move || {

@@ -9,6 +9,8 @@ import "../fonts/OpenSans-SemiBold.ttf";
 import "../fonts/OxigramFlags.ttf";
 import "../fonts/Reactions.ttf";
 
+export struct FarmView { coins: int, seeds: int, potatoes: int, stage: int, watered: bool, ready: bool }
+
 export struct MenuEntry {
     id: string,
     label: string,
@@ -252,6 +254,7 @@ export struct MessageItem {
     buttons: [ButtonRow],
     // A channel post's comments ("12 comments"); empty when there are none
     comments-text: string,
+    comments-id: int,
     // Pictures: one, or an album grid
     cells: [MediaCell],
     media-w: length,
@@ -358,6 +361,7 @@ export global Theme {
     in-out property <bool> comic-freezes;
     in-out property <bool> rainbow;
     in-out property <bool> chaos;
+    in-out property <bool> teacher-enabled;
     in-out property <float> phase;
     in-out property <int> arrival-id;
     in-out property <float> arrival;
@@ -2031,21 +2035,27 @@ component MessageView inherits VerticalLayout {
                 // A channel post's comments: how many, and the way into the
                 // discussion group ("12 comments").
                 if root.m.comments-text != "": Rectangle {
-                    height: 24px;
+                    height: 32px * Theme.scale;
+                    accessible-role: button;
+                    accessible-label: root.m.comments-text;
+                    accessible-action-default => { comments-touch.clicked(); }
                     comments-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
                             if (root.select-mode) {
                                 root.pick(root.m.id);
                             } else {
-                                root.open-discussion(root.m.id);
+                                root.open-discussion(root.m.comments-id);
                             }
                         }
                     }
                     Text {
                         height: parent.height;
-                        text: root.m.comments-text;
-                        color: comments-touch.has-hover ? Theme.accent : Theme.dim;
+                        width: parent.width;
+                        text: root.m.comments-text + "  ›";
+                        overflow: elide;
+                        font-weight: 600;
+                        color: comments-touch.has-hover ? Theme.text : Theme.accent;
                         font-size: 13px * Theme.scale;
                         vertical-alignment: center;
                     }
@@ -2945,10 +2955,12 @@ component MicrophoneChoice inherits Rectangle {
 
 export struct ProfileTint { id: int, tint: color }
 
+export struct QuickPhrase { name: string, text: string }
+
 component SettingsPanel inherits Rectangle {
     in property <bool> phrases-allowed;
-    in property <[string]> phrases;
-    callback save-phrases(string, string, string);
+    in property <[QuickPhrase]> phrases;
+    callback save-phrase(int, string, string, bool) -> bool;
     in property <image> banner;
     in property <bool> has-banner;
     in property <bool> banner-busy;
@@ -3051,7 +3063,7 @@ component SettingsPanel inherits Rectangle {
             }
 
             Text {
-                text: root.page == "microphone" ? @tr("Microphone") : root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "fun" ? @tr("Fun") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
+                text: root.page == "phrases" ? @tr("Quick phrases") : root.page == "microphone" ? @tr("Microphone") : root.page == "notifications" ? @tr("Notifications") : root.page == "data" ? @tr("Data and Storage") : root.page == "general" ? @tr("General") : root.page == "fun" ? @tr("Fun") : root.page == "about" ? @tr("About") : root.page == "passcode" ? @tr("Passcode") : @tr("Settings");
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 600;
@@ -3217,6 +3229,12 @@ component SettingsPanel inherits Rectangle {
                     }
                 }
 
+                if root.phrases-allowed: SettingsRow {
+                    label: @tr("Quick phrases");
+                    tint: #339888;
+                    icon: "M4 4h16v12H9l-5 4zM8 8h8M8 12h5";
+                    clicked => { root.page = "phrases"; }
+                }
                 SettingsRow {
                     label: @tr("Proxy");
                     value: root.proxy-summary;
@@ -3498,17 +3516,43 @@ component SettingsPanel inherits Rectangle {
                 }
             }
 
-            if root.page == "general" && root.phrases-allowed: SettingsCard {
-                VerticalLayout {
+            if root.page == "phrases" && root.phrases-allowed: SettingsCard {
+                editor := VerticalLayout {
+                    property <int> selected: -1;
+                    function reset() {
+                        editor.selected = -1;
+                        phrase-name.text = "";
+                        message.text = "";
+                        flick.content-y = 0px;
+                    }
                     padding: 12px; spacing: 8px;
-                    Text { text: @tr("Quick phrases"); color: Theme.text; font-weight: 600; }
-                    Text { text: @tr("Up to 80 characters each. Leave blank to remove."); color: Theme.dim; wrap: word-wrap; }
-                    first := Field { placeholder: "1"; text: root.phrases.length > 0 ? root.phrases[0] : ""; }
-                    second := Field { placeholder: "2"; text: root.phrases.length > 1 ? root.phrases[1] : ""; }
-                    third := Field { placeholder: "3"; text: root.phrases.length > 2 ? root.phrases[2] : ""; }
+                    Text { text: @tr("Click a button above the message field to send immediately."); color: Theme.dim; wrap: word-wrap; }
+                    phrase-name := Field { placeholder: @tr("Button name"); }
+                    message := Field { placeholder: @tr("Message"); }
                     Button {
-                        text: @tr("Save");
-                        clicked => { root.save-phrases(first.text, second.text, third.text); }
+                        text: editor.selected < 0 ? @tr("Add") : @tr("Save");
+                        enabled: phrase-name.text != "" && message.text != "";
+                        clicked => { if (root.save-phrase(editor.selected, phrase-name.text, message.text, false)) { editor.reset(); } }
+                    }
+                    if editor.selected >= 0: HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: @tr("Cancel"); kind: "ghost"; clicked => { editor.reset(); } }
+                        Button {
+                            text: @tr("Delete"); kind: "ghost";
+                            clicked => { if (root.save-phrase(editor.selected, "", "", true)) { editor.reset(); } }
+                        }
+                    }
+                    for phrase[i] in root.phrases: SettingsRow {
+                        label: phrase.name;
+                        value: phrase.text;
+                        tint: #339888;
+                        icon: "M4 16L16 4l4 4-12 12H4z";
+                        clicked => {
+                            editor.selected = i;
+                            phrase-name.text = phrase.name;
+                            message.text = phrase.text;
+                            flick.content-y = 0px;
+                        }
                     }
                 }
             }
@@ -3578,8 +3622,17 @@ component SettingsPanel inherits Rectangle {
                         kind: Theme.comic-freezes ? "primary" : "ghost";
                         clicked => { Theme.comic-freezes = !Theme.comic-freezes; }
                     }
+                    Button { text: @tr("Potato farm"); clicked => { root.start-joke("farm"); } }
                     Button { text: @tr("Potato bomb"); clicked => { root.start-joke("bomb"); } }
-                    Button { text: @tr("Angry math teacher"); clicked => { root.start-joke("math"); } }
+                    Button {
+                        text: (Theme.teacher-enabled ? "• " : "") + @tr("Angry math teacher");
+                        kind: Theme.teacher-enabled ? "primary" : "ghost";
+                        clicked => { Theme.teacher-enabled = !Theme.teacher-enabled; }
+                    }
+                    if Theme.teacher-enabled: Text {
+                        text: @tr("Random quizzes every 30–180 seconds. Wrong answer? A bomb drops!");
+                        color: Theme.dim; wrap: word-wrap; font-size: 13px;
+                    }
                     Text {
                         text: @tr("Esc stops all jokes. Restart and the potatoes go back to sleep.");
                         color: Theme.dim; font-size: 13px; wrap: word-wrap;
@@ -3660,6 +3713,15 @@ component SettingsPanel inherits Rectangle {
                         wrap: word-wrap;
                     }
 
+                    Text { text: @tr("Official channel"); color: Theme.text; font-weight: 600; }
+                    Button {
+                        text: "@PiterGramGithub";
+                        clicked => { root.open-url("https://t.me/PiterGramGithub"); }
+                    }
+                    Text {
+                        text: @tr("For a voluntary badge, add #Pitergram on its own line in your Telegram bio. Anyone who sees your bio can see the tag.");
+                        color: Theme.dim; font-size: 14px; wrap: word-wrap;
+                    }
                     Text {
                         text: "github.com/Minalper/pitergram";
                         color: Theme.accent;
@@ -3963,11 +4025,13 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
-    in property <[string]> phrases;
-    out property <bool> phrases-allowed: root.stage == "ready" && !root.streaming && !root.space-open && root.chat-password-mode == "" && !root.passcode-busy;
-    out property <bool> phrases-visible: root.phrases-allowed && root.chat-open && root.chat-can-post && !root.select-mode && root.phrases.length > 0;
-    callback save-phrases(string, string, string);
-    callback insert-phrase(int, int, int);
+    in property <[QuickPhrase]> phrases;
+    out property <bool> phrases-allowed: root.stage == "ready" && !root.streaming && !root.space-open && !root.space-secondary && !root.accounts-open && root.chat-password-mode == "" && !root.passcode-busy;
+    out property <bool> phrases-visible: root.phrases-allowed && root.chat-open && root.chat-can-post && root.phrases.length > 0
+        && !root.select-mode && !root.detached && root.bar-mode != "edit" && !root.schedule-open && !root.settings-open
+        && !root.send-open && !root.poll-visible && root.note-state == "";
+    callback save-phrase(int, string, string, bool) -> bool;
+    callback send-phrase(int);
     in property <bool> plugin-enabled: false;
     callback transform-selection(int, int);
     in property <bool> commands-allowed;
@@ -4017,6 +4081,7 @@ export component AppWindow inherits Window {
     public function clear-dialog-filter() { search.text = ""; }
     in property <bool> info-loading;
     in property <string> info-error;
+    in property <bool> info-badge;
     in property <string> info-title;
     in property <string> info-subtitle;
     in property <string> info-initial;
@@ -4025,6 +4090,10 @@ export component AppWindow inherits Window {
     in property <bool> info-has-photo;
     in property <bool> info-saved;
     in property <bool> info-can-mute;
+    in property <bool> info-discussion;
+    in property <bool> in-discussion;
+    callback leave-discussion();
+    callback open-linked-group();
     in property <bool> info-group;
     in-out property <string> invite-bot-name;
     in-out property <bool> invite-bot-busy;
@@ -4135,6 +4204,9 @@ export component AppWindow inherits Window {
     callback bar-cancel();
 
     // Burger menu
+    in-out property <bool> create-channel-open;
+    in property <bool> create-channel-busy;
+    callback create-channel(string, string);
     in property <int> account-slot: 1;
     in-out property <bool> accounts-open;
     callback switch-account(int);
@@ -4274,11 +4346,38 @@ export component AppWindow inherits Window {
         triggered => { Theme.phase = mod(Theme.phase + (Theme.chaos ? 3 : 4), 360); }
     }
     out property <bool> jokes-allowed: root.stage == "ready" && !root.streaming && !root.space-open && root.chat-password-mode == "";
+    callback farm-action(string) -> FarmView;
     out property <string> joke;
     in-out property <image> joke-frame;
     callback shatter();
     private property <int> joke-tick;
     private property <int> quiz;
+    callback lesson-delay() -> int;
+    private property <int> delay-seconds;
+    private property <bool> can-quiz: Theme.teacher-enabled && root.jokes-allowed && root.joke == ""
+        && !root.settings-open && !root.confirm-open && !root.viewer-open && !root.stories-open
+        && !root.send-open && !root.proxy-open && root.voice-id == "" && root.note-state == "";
+    changed can-quiz => { if (root.can-quiz) { root.delay-seconds = root.lesson-delay(); } }
+    Timer {
+        running: root.can-quiz;
+        interval: max(30, root.delay-seconds) * 1s;
+        triggered => { root.lesson-due(); }
+    }
+    public function lesson-due() {
+        if (root.can-quiz) { root.start-joke("math"); }
+    }
+    private property <int> operand-a: 2 + mod(root.quiz * 5, 9);
+    private property <int> operand-b: 2 + mod(root.quiz * 3, 8);
+    public function answer-lesson(value: string) {
+        if (root.joke != "math" || value == "") { return; }
+        if (value == "" + (root.operand-a + root.operand-b)) {
+            root.finish-joke();
+        } else {
+            root.joke-tick = 0;
+            root.joke = "bomb";
+            keys.focus();
+        }
+    }
     changed jokes-allowed => { if (!root.jokes-allowed) { root.clear-jokes(); } }
     changed account-slot => { root.clear-jokes(); }
     public function start-joke(kind: string) {
@@ -4296,6 +4395,7 @@ export component AppWindow inherits Window {
     }
     private property <image> empty-frame;
     public function clear-jokes() {
+        Theme.teacher-enabled = false;
         Theme.potato-video = false;
         Theme.comic-freezes = false;
         Theme.rainbow = false;
@@ -4585,7 +4685,7 @@ export component AppWindow inherits Window {
         height: root.height;
         capture-key-pressed(event) => {
             if (root.streaming || root.space-visible) { return accept; }
-            if (event.text == Key.Escape && (root.joke != "" || Theme.chaos || Theme.rainbow || Theme.potato-video)) {
+            if (event.text == Key.Escape && (root.joke != "" || Theme.chaos || Theme.rainbow || Theme.potato-video || Theme.teacher-enabled)) {
                 root.clear-jokes();
                 return accept;
             }
@@ -4642,6 +4742,13 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if (event.text == Key.Return || composer.has-focus || root.confirm-open) { return accept; }
+                return reject;
+            }
+            if (root.create-channel-open) {
+                if (event.text == Key.Escape) {
+                    if (!root.create-channel-busy) { root.create-channel-open = false; root.focus-keys(); }
+                    return accept;
+                }
                 return reject;
             }
             if (root.folders-open && event.text != Key.Escape) { return reject; }
@@ -4708,6 +4815,8 @@ export component AppWindow inherits Window {
                 root.close-search();
             } else if (root.info-open) {
                 root.info-open = false;
+            } else if (root.in-discussion) {
+                root.leave-discussion();
             } else if (root.chat-open) {
                 root.close-chat();
             } else {
@@ -5125,8 +5234,21 @@ export component AppWindow inherits Window {
                         text: @tr("Call");
                         clicked => { root.voice-dial(); }
                     }
-                    // The magnifier at the right edge searches the chat.
-                    Rectangle {
+                    if root.in-discussion: Button {
+                        x: parent.width - 48px;
+                        y: 8px;
+                        width: 36px;
+                        height: 36px;
+                        z: 5;
+                        kind: "ghost";
+                        text: "←";
+                        accessible-role: button;
+                        accessible-label: @tr("Back");
+                        accessible-action-default => { root.leave-discussion(); }
+                        clicked => { root.leave-discussion(); }
+                    }
+                    // The magnifier searches the whole chat, not a single thread.
+                    if !root.in-discussion: Rectangle {
                         x: parent.width - 48px;
                         y: 8px;
                         width: 36px;
@@ -6085,23 +6207,35 @@ export component AppWindow inherits Window {
                 if root.phrases-visible: Rectangle {
                     height: 36px;
                     background: Theme.raised;
-                    HorizontalLayout {
+                    phrase-strip := Flickable {
                         width: min(parent.width - 24px, Theme.column - 32px);
-                        y: 4px; height: 32px; spacing: 6px;
-                        for phrase[i] in root.phrases: Rectangle {
-                            min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
-                            background: phrase-hit.has-hover ? Theme.hover : Theme.input;
-                            border-radius: 10px;
-                            accessible-role: button;
-                            accessible-label: phrase;
-                            accessible-action-default => { root.insert-phrase(i, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset); }
-                            Text {
-                                width: parent.width - 12px; text: phrase; color: Theme.accent;
-                                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                        y: 4px; height: 32px;
+                        content-width: buttons.preferred-width;
+                        content-height: self.height;
+                        TouchArea {
+                            width: max(phrase-strip.width, phrase-strip.content-width); height: phrase-strip.height;
+                            scroll-event(event) => {
+                                phrase-strip.content-x = clamp(phrase-strip.content-x + event.delta-x + event.delta-y, min(0px, phrase-strip.width - phrase-strip.content-width), 0px);
+                                accept
                             }
-                            phrase-hit := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.insert-phrase(i, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset); }
+                        }
+                        buttons := HorizontalLayout {
+                            x: 0px; spacing: 6px;
+                            for phrase[i] in root.phrases: Rectangle {
+                                width: clamp(caption.preferred-width + 24px, 64px, 220px); height: 32px;
+                                background: phrase-hit.has-hover ? Theme.hover : Theme.input;
+                                border-radius: 10px;
+                                accessible-role: button;
+                                accessible-label: phrase.name;
+                                accessible-action-default => { root.send-phrase(i); }
+                                caption := Text {
+                                    width: parent.width - 12px; text: phrase.name; color: Theme.accent;
+                                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                                }
+                                phrase-hit := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.send-phrase(i); }
+                                }
                             }
                         }
                     }
@@ -6611,6 +6745,13 @@ export component AppWindow inherits Window {
                                 has-photo: root.info-has-photo;
                                 saved: root.info-saved;
                             }
+                            if root.info-badge && !root.streaming && !root.space-open: Rectangle {
+                                x: (parent.width - self.width) / 2; y: 124px;
+                                height: 25px; width: 106px; border-radius: 13px;
+                                background: #13744a; border-width: 2px; border-color: Theme.menu;
+                                Text { text: "Pitergram"; color: #fff; font-size: 13px; font-weight: 700;
+                                    horizontal-alignment: center; vertical-alignment: center; }
+                            }
 
                             Text {
                                 x: 20px;
@@ -6655,6 +6796,15 @@ export component AppWindow inherits Window {
                             enabled: root.block-state != "busy" && root.chat-password-mode == "";
                             text: root.block-state == "busy" ? "…" : root.block-state == "retry" ? @tr("Check block status") : root.block-state == "blocked" ? @tr("Unblock user") : @tr("Block user");
                             clicked => { root.toggle-block(); }
+                        }
+                        if root.info-discussion && root.stage == "ready" && !root.space-open: Button {
+                            kind: "ghost";
+                            text: @tr("Open discussion group");
+                            enabled: root.chat-password-mode == "";
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-action-default => { root.open-linked-group(); }
+                            clicked => { root.open-linked-group(); }
                         }
                         if root.info-can-mute: Rectangle {
                             height: 48px;
@@ -6911,74 +7061,86 @@ export component AppWindow inherits Window {
                 height: 6px;
             }
 
-            DrawerItem {
-                text: @tr("Saved Messages");
-                clicked => {
-                    root.drawer-open = false;
-                    root.open-saved();
-                }
-            }
+            ScrollView {
+                vertical-stretch: 1;
+                content-height: drawer-items.preferred-height;
+                drawer-items := VerticalLayout {
+                    DrawerItem {
+                        text: @tr("Saved Messages");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.open-saved();
+                        }
+                    }
 
-            DrawerItem {
-                text: @tr("Contacts");
-                clicked => {
-                    root.drawer-open = false;
-                    root.open-contacts();
-                }
-            }
+                    DrawerItem {
+                        text: @tr("Contacts");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.open-contacts();
+                        }
+                    }
 
-            DrawerItem {
-                text: @tr("Stories");
-                clicked => {
-                    root.drawer-open = false;
-                    root.open-stories();
-                }
-            }
+                    DrawerItem {
+                        text: @tr("New channel");
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        clicked => {
+                            root.drawer-open = false;
+                            root.create-channel-open = true;
+                        }
+                    }
 
-            DrawerItem {
-                text: @tr("Archive");
-                clicked => {
-                    root.drawer-open = false;
-                    root.toggle-archive();
-                }
-            }
+                    DrawerItem {
+                        text: @tr("Stories");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.open-stories();
+                        }
+                    }
 
-            DrawerItem {
-                text: root.folders-busy ? @tr("Loading…") : @tr("Chat folders");
-                clicked => {
-                    if (!root.folders-busy) {
-                        root.drawer-open = false;
-                        root.manage-folders();
+                    DrawerItem {
+                        text: @tr("Archive");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.toggle-archive();
+                        }
+                    }
+
+                    DrawerItem {
+                        text: root.folders-busy ? @tr("Loading…") : @tr("Chat folders");
+                        clicked => {
+                            if (!root.folders-busy) {
+                                root.drawer-open = false;
+                                root.manage-folders();
+                            }
+                        }
+                    }
+
+                    DrawerItem {
+                        text: @tr("Refresh chats");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.reload-dialogs();
+                        }
+                    }
+
+                    DrawerItem {
+                        text: @tr("Free up memory");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.open-saver();
+                        }
+                    }
+
+                    DrawerItem {
+                        text: @tr("Settings");
+                        clicked => {
+                            root.drawer-open = false;
+                            root.open-settings();
+                        }
                     }
                 }
-            }
-
-            DrawerItem {
-                text: @tr("Refresh chats");
-                clicked => {
-                    root.drawer-open = false;
-                    root.reload-dialogs();
-                }
-            }
-
-            DrawerItem {
-                text: @tr("Free up memory");
-                clicked => {
-                    root.drawer-open = false;
-                    root.open-saver();
-                }
-            }
-
-            DrawerItem {
-                text: @tr("Settings");
-                clicked => {
-                    root.drawer-open = false;
-                    root.open-settings();
-                }
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
             }
 
             HorizontalLayout {
@@ -7036,7 +7198,7 @@ export component AppWindow inherits Window {
     if root.settings-open: SettingsPanel {
         phrases-allowed: root.phrases-allowed;
         phrases: root.phrases;
-        save-phrases(a, b, c) => { root.save-phrases(a, b, c); }
+        save-phrase(i, name, text, remove) => { root.save-phrase(i, name, text, remove) }
         banner: root.banner;
         has-banner: root.has-banner;
         banner-busy: root.banner-busy;
@@ -7048,6 +7210,7 @@ export component AppWindow inherits Window {
         start-joke(kind) => { root.start-joke(kind); }
         open-space => { root.space-action("open", -1); }
         open-url(url) => {
+            if (url == "https://t.me/PiterGramGithub") { root.settings-open = false; }
             root.open-link(url);
         }
         x: 0;
@@ -7593,6 +7756,38 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.forward-open = false;
                 }
+            }
+        }
+    }
+
+    if root.stage == "ready" && root.create-channel-open: Modal {
+        title: @tr("New private channel");
+        close => { if (!root.create-channel-busy) { root.create-channel-open = false; root.focus-keys(); } }
+        channel-name := Field {
+            placeholder: @tr("Channel name");
+            accessible-role: text-input;
+            accessible-label: self.placeholder;
+            enabled: !root.create-channel-busy;
+            init => { self.grab-focus(); }
+            accepted(_) => { channel-about.grab-focus(); }
+        }
+        channel-about := Field {
+            placeholder: @tr("Description (optional)");
+            accessible-role: text-input;
+            accessible-label: self.placeholder;
+            enabled: !root.create-channel-busy;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: @tr("Cancel"); kind: "ghost";
+                enabled: !root.create-channel-busy;
+                clicked => { root.create-channel-open = false; root.focus-keys(); }
+            }
+            Button {
+                text: root.create-channel-busy ? @tr("Loading…") : @tr("Create");
+                enabled: !root.create-channel-busy && channel-name.text != "";
+                clicked => { root.create-channel(channel-name.text, channel-about.text); }
             }
         }
     }
@@ -8747,6 +8942,7 @@ export component AppWindow inherits Window {
         if root.joke == "bomb" && root.joke-tick < 48: Rectangle {
             width: 180px; height: 180px;
             x: (root.width - self.width) / 2 + 5px * sin(root.joke-tick * 70deg);
+            y: -self.height + (root.height + self.height) / 2 * min(1, root.joke-tick * root.joke-tick / 400.0);
             Image { source: @image-url("potato-bomb.svg"); }
             Rectangle {
                 width: mod(root.joke-tick, 4) < 2 ? 22px : 15px; height: self.width; border-radius: self.width / 2;
@@ -8775,34 +8971,93 @@ export component AppWindow inherits Window {
             }
             if self.t < 0.14: Rectangle { background: #ffcd66; opacity: 0.85 - blast.t * 6; }
         }
+        if root.joke == "farm": farm := Rectangle {
+            background: #101324cc;
+            property <FarmView> crop;
+            function act(action: string) { farm.crop = root.farm-action(action); }
+            init => { farm.act("open"); }
+            Timer {
+                interval: 60s;
+                running: farm.crop.watered && farm.crop.stage > 0 && farm.crop.stage < 4;
+                triggered => { farm.act("refresh"); }
+            }
+            Rectangle {
+                width: min(446px, root.width - 24px); height: 396px; background: Theme.menu; border-radius: 18px;
+                VerticalLayout {
+                    padding: 16px; spacing: 8px;
+                    HorizontalLayout {
+                        Text { text: @tr("Potato farm"); color: Theme.text; font-weight: 600; font-size: 20px; vertical-alignment: center; horizontal-stretch: 1; }
+                        Button { text: @tr("Close"); kind: "ghost"; clicked => { root.finish-joke(); } }
+                    }
+                    field := Rectangle {
+                        height: 124px; border-radius: 12px; clip: true;
+                        background: @linear-gradient(180deg, #9eddfa, #fff4c0);
+                        Rectangle { x: field.width * 0.82; y: 10px; width: 32px; height: 32px; border-radius: 16px; background: #ffda66; }
+                        Rectangle { x: field.width * -0.08; y: 34px; width: 80%; height: 100px; border-radius: 50px; background: #95ca6a; }
+                        Rectangle { y: 52px; background: #629f50; height: 72px; }
+                        for i in 2: Rectangle {
+                            width: 94%; height: 29px; y: 57px + i * 33px; border-radius: 14px;
+                            background: farm.crop.watered ? #754531 : #ae7042;
+                            for j in 3: Rectangle {
+                                x: (parent.width / 3) * j; width: parent.width / 3;
+                                Rectangle { y: 13px; width: 46px; height: 11px; border-radius: 6px; background: #43261d66; }
+                                if farm.crop.stage > 0: Rectangle {
+                                    width: 4px; height: 4px + farm.crop.stage * 5px; y: 16px - self.height; background: #365c2b;
+                                    for side in [-1, 1]: Rectangle {
+                                        width: 6px + farm.crop.stage * 3px; height: self.width * 0.65; border-radius: 6px;
+                                        x: 2px + (side - 1) * self.width / 2; y: side * 2px;
+                                        background: side == 1 ? #b7ed61 : #76c743; border-width: 1px; border-color: #477934;
+                                    }
+                                }
+                                if farm.crop.stage == 4: Rectangle {
+                                    width: 24px; height: 17px; y: 7px; border-radius: 9px; background: #ffce76;
+                                    border-color: #ae6228; border-width: 1px;
+                                    for k in 3: Rectangle { width: 3px; height: 3px; x: 5px + k * 5px; y: 5px + mod(k, 2) * 4px; background: #bc7a37; border-radius: 2px; }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: @tr("Coins") + ": " + farm.crop.coins + "    ·    " + @tr("Seeds") + ": " + farm.crop.seeds + "    ·    " + @tr("Potatoes") + ": " + farm.crop.potatoes;
+                        color: Theme.text; horizontal-alignment: center; wrap: word-wrap;
+                    }
+                    Text {
+                        text: !farm.crop.ready ? @tr("Could not load or save the farm.") : farm.crop.stage == 4 ? @tr("Ready to harvest!") : @tr("Water once a day for 3 days.") + "  " + max(0, farm.crop.stage - 1) + "/3";
+                        color: Theme.dim; horizontal-alignment: center; wrap: word-wrap;
+                    }
+                    Button {
+                        text: farm.crop.stage == 4 ? @tr("Collect") : farm.crop.stage == 0 ? @tr("Plant") : farm.crop.watered ? @tr("Watered today") : @tr("Water");
+                        enabled: farm.crop.ready && (farm.crop.stage == 4 || (farm.crop.stage == 0 ? farm.crop.seeds > 0 : !farm.crop.watered));
+                        clicked => { farm.act(farm.crop.stage == 4 ? "collect" : farm.crop.stage == 0 ? "plant" : "water"); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: @tr("Sell all") + "  +" + farm.crop.potatoes * 2; enabled: farm.crop.potatoes > 0; clicked => { farm.act("sell"); } }
+                        Button { text: @tr("Buy seed") + "  −2"; enabled: farm.crop.coins >= 2; clicked => { farm.act("buy"); } }
+                    }
+                }
+            }
+        }
         if root.joke == "math": lesson := Rectangle {
             background: #101324cc;
-            property <int> a: 2 + mod(root.quiz * 5, 9);
-            property <int> b: 2 + mod(root.quiz * 3, 8);
-            property <string> result;
-            function check() {
-                self.result = answer.text == "" + (self.a + self.b) ? @tr("Correct!") : @tr("Try again!");
-                answer.grab-focus();
-            }
             Rectangle {
                 width: 360px; height: 424px; background: Theme.menu; border-radius: 18px;
                 VerticalLayout {
                     padding: 16px; spacing: 8px;
                     Image { source: @image-url("teacher.svg"); height: 180px; image-fit: contain; }
                     Text {
-                        text: lesson.a + " + " + lesson.b + " = ?"; font-size: 30px; font-weight: 700;
+                        text: root.operand-a + " + " + root.operand-b + " = ?"; font-size: 30px; font-weight: 700;
                         horizontal-alignment: center; color: Theme.text;
                     }
                     answer := Field {
                         placeholder: @tr("Your answer"); init => { self.grab-focus(); }
-                        accepted => { lesson.check(); }
-                        edited => { lesson.result = ""; }
+                        accepted => { root.answer-lesson(answer.text); }
                     }
-                    Text { text: lesson.result; height: 26px; horizontal-alignment: center; color: Theme.text; }
+                    Text { text: @tr("Wrong answer? Boom!"); height: 26px; horizontal-alignment: center; color: Theme.text; }
                     HorizontalLayout {
                         spacing: 10px;
                         Button { text: @tr("Close"); kind: "ghost"; clicked => { root.finish-joke(); } }
-                        Button { text: @tr("Check"); clicked => { lesson.check(); } }
+                        Button { text: @tr("Check"); clicked => { root.answer-lesson(answer.text); } }
                     }
                 }
             }

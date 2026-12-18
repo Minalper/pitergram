@@ -147,7 +147,7 @@ fn cancel_compose() {
             ui.set_bar_mode(SharedString::new());
             if was_edit {
                 // The draft from before the edit comes back.
-                ui.invoke_set_composer(app.chat.map(crate::drafts::get).unwrap_or_default().into());
+                ui.invoke_set_composer(app.chat.filter(|_| app.thread.is_none()).map(crate::drafts::get).unwrap_or_default().into());
             }
         }
     });
@@ -290,7 +290,7 @@ fn send_text(text: SharedString) {
     };
     if let Some(ui) = ui() {
         // After an edit the draft from before it comes back.
-        let rest = if matches!(compose, Compose::Edit(_)) { crate::drafts::get(peer) } else { String::new() };
+        let rest = if thread.is_none() && matches!(compose, Compose::Edit(_)) { crate::drafts::get(peer) } else { String::new() };
         ui.invoke_set_composer(rest.into());
         ui.set_chat_error(SharedString::new());
         ui.set_bar_mode(SharedString::new());
@@ -383,7 +383,7 @@ impl App {
             if let Some(ui) = self.ui.upgrade() {
                 ui.set_bar_mode(SharedString::new());
                 if was_edit {
-                    ui.invoke_set_composer(crate::drafts::get(peer).into());
+                    ui.invoke_set_composer(if self.thread.is_none() { crate::drafts::get(peer).into() } else { Default::default() });
                 }
             }
         }

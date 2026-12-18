@@ -15,6 +15,7 @@ pub fn voice_supported() -> bool {
     { false }
 }
 pub mod chats;
+pub mod create_channel;
 pub mod config;
 pub mod downloads;
 pub mod group_admin;

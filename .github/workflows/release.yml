@@ -43,12 +43,12 @@ jobs:
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
           python packaging/windows.py target/release/oxigram-native.exe ntg.zip
-      - name: Verify Windows installer upgrade from 0.7.0
+      - name: Verify Windows installer upgrade from 0.7.1
         shell: pwsh
         run: |
-          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.7.0.exe'
-          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.7.0/pitergram-windows-x64-0.7.0-setup.exe' -OutFile $old
-          if ((Get-FileHash $old).Hash -ne 'acc5863a0c1949934169aec5c8c46f32807c44255f121d6f4c72774b82c0942e') { throw 'Unexpected baseline installer' }
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.7.1.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.7.1/pitergram-windows-x64-0.7.1-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne '0cd1ba29dc590a0053a1e14cb1cdc0ebd5005a8814d9b39f72e83fdbd5d1be5a') { throw 'Unexpected baseline installer' }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
           $exe = Join-Path $dir 'Pitergram.exe'
           $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
@@ -88,4 +88,4 @@ jobs:
           done
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME · Медийная картошка" --notes-file CHANGELOG.md

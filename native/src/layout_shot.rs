@@ -485,13 +485,33 @@ fn layout_shot() {
     }])));
     let writable = ui.get_chat_can_post();
     ui.set_chat_can_post(true);
-    ui.set_phrases(ModelRc::new(VecModel::from(vec!["Привет!".into(), "Скоро буду".into(), "Спасибо!".into()])));
+    let draft = ui.get_composer_text();
+    ui.invoke_set_composer("Не отправлять".into());
+    ui.set_phrases(ModelRc::new(VecModel::from((1..=24).map(|i| crate::QuickPhrase {
+        name: format!("Ответ {i}").into(), text: format!("Спасибо, скоро буду! {i}").into(),
+    }).collect::<Vec<_>>())));
     assert!(ui.get_phrases_visible());
     save(&window, 1100, 800, &dir.join("shot-inline-phrases.png"));
+    ui.set_settings_page("phrases".into());
+    ui.set_settings_open(true);
+    assert!(!ui.get_phrases_visible());
+    save(&window, 1100, 800, &dir.join("shot-settings-phrases.png"));
+    ui.set_settings_open(false);
+    ui.set_settings_page("main".into());
+    ui.set_bar_mode("edit".into());
+    assert!(!ui.get_phrases_visible());
+    ui.set_bar_mode(Default::default());
+    ui.set_schedule_open(true);
+    assert!(!ui.get_phrases_visible());
+    ui.set_schedule_open(false);
+    assert_eq!(ui.get_composer_text(), "Не отправлять");
+    ui.invoke_set_composer(draft);
     ui.set_streaming(true);
     assert!(!ui.get_phrases_visible());
     ui.set_streaming(false);
+    assert!(ui.get_phrases_visible());
     crate::phrases::clear(&ui);
+    assert!(!ui.get_phrases_visible());
     ui.set_chat_can_post(writable);
     ui.set_messages(previous);
     theme.set_horizontal(false);
@@ -550,7 +570,9 @@ fn layout_shot() {
         crate::i18n::set_language(code);
         ui.set_stage("ready".into());
         ui.set_info_open(true);
+        ui.set_info_badge(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-chat.png")));
+        ui.set_info_badge(false);
         if code == "ru" {
             window.set_size(slint::PhysicalSize::new(640, 480));
             ui.set_chat_open(true);
@@ -587,6 +609,28 @@ fn layout_shot() {
         ui.set_settings_page("main".into());
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-settings-main.png")));
         ui.set_settings_open(false);
+        if code == "ru" {
+            window.set_size(slint::PhysicalSize::new(640, 480));
+            let opens = Rc::new(std::cell::Cell::new(0));
+            let count = opens.clone();
+            ui.on_farm_action(move |action| {
+                assert_eq!(action, "open");
+                count.set(count.get() + 1);
+                crate::FarmView { ready: true, stage: 4, ..Default::default() }
+            });
+            ui.set_create_channel_open(true);
+            save(&window, 640, 480, &dir.join("shot-new-channel.png"));
+            ui.set_create_channel_open(false);
+            assert_eq!(opens.get(), 0);
+            ui.invoke_start_joke("farm".into());
+            save(&window, 640, 480, &dir.join("shot-potato-farm.png"));
+            assert_eq!(opens.get(), 1);
+            ui.invoke_clear_jokes();
+            ui.invoke_start_joke("math".into());
+            save(&window, 640, 480, &dir.join("shot-teacher.png"));
+            ui.invoke_clear_jokes();
+            window.set_size(slint::PhysicalSize::new(1100, 800));
+        }
         ui.set_stage("phone".into());
         crate::phone::set_country(&ui, crate::countries::by_iso("UA"));
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-phone.png")));

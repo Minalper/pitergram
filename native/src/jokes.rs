@@ -2,6 +2,10 @@ use crate::AppWindow;
 use slint::{ComponentHandle, Image};
 
 pub fn wire(ui: &AppWindow) {
+    ui.on_lesson_delay(|| {
+        use std::hash::{BuildHasher, RandomState};
+        30 + (RandomState::new().hash_one(()) % 151) as i32
+    });
     let weak = ui.as_weak();
     ui.on_shatter(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -38,6 +42,27 @@ fn privacy_changes_drop_the_blast_frame() {
     wire(&ui);
     ui.window().set_size(slint::PhysicalSize::new(640, 480));
     ui.set_stage("ready".into());
+    let theme = ui.global::<crate::Theme>();
+    assert!((30..=180).contains(&ui.invoke_lesson_delay()));
+    theme.set_teacher_enabled(true);
+    ui.set_settings_open(true);
+    ui.invoke_lesson_due();
+    assert_eq!(ui.get_joke(), "");
+    ui.set_settings_open(false);
+    assert_eq!(ui.get_joke(), "");
+    ui.invoke_lesson_due();
+    assert_eq!(ui.get_joke(), "math");
+    ui.invoke_answer_lesson("".into());
+    assert_eq!(ui.get_joke(), "math");
+    ui.invoke_answer_lesson("12".into());
+    assert_eq!(ui.get_joke(), "");
+    ui.invoke_lesson_due();
+    ui.invoke_answer_lesson("999".into());
+    assert_eq!(ui.get_joke(), "bomb");
+    clear(&ui);
+    assert!(!theme.get_teacher_enabled());
+    ui.invoke_lesson_due();
+    assert_eq!(ui.get_joke(), "");
     for boundary in ["stream", "switch", "lock"] {
         ui.invoke_start_joke("bomb".into());
         ui.invoke_shatter();

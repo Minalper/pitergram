@@ -2,12 +2,17 @@
 <h1 align="center">Pitergram</h1>
 <p align="center"><a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/Developed%20with-Hermes%20Agent-238636" alt="Developed with Hermes Agent"></a></p>
 <p align="center">Для тех, кто хочет читать мемы, пока компьютер занят чем-нибудь ещё. 🥔<br>Неофициальный Telegram для Windows x64 и macOS на Rust и Slint.<br>Форк <a href="https://github.com/Timon2306/oxigram">Oxigram</a> от Timon2306.</p>
-<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.7.1-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.7.1.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
+<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.8.0-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.8.0.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
 
-## Что попробовать в 0.7.1
+## Pitergram 0.8.0 · Медийная картошка 🥔
+
+- **Настройки → Приколы → Картофельная ферма.** Первый урожай уже созрел. Собери его, продай, купи семена и посади. Поливай один раз в день. После третьего дня с поливом можно собирать. Пропуск дня задерживает рост. Поляна открывается по запросу, прогресс хранится на устройстве отдельно для каждого аккаунта.
+- **Злая математичка** появляется через случайные промежутки в 30–180 секунд. Ошибка запускает картофельную бомбу. Esc выключает приколы.
+- **Создать канал** в меню открывает форму частного канала. Под постом можно перейти к комментариям, из профиля канала — в привязанную группу, если она доступна.
+- **Настройки → Быстрые фразы.** Задай название кнопки и текст. Лимита в три фразы больше нет. Нажатие над строкой ввода **сразу отправляет** фразу, не стирая черновик. Старые фразы становятся кнопками с тем же названием.
+- **О программе** — [официальный канал](https://t.me/PiterGramGithub). Для зелёного значка добавь `#Pitergram` отдельной строкой в «О себе» в Telegram. Метка видна тем, кому доступно описание. Это добровольная отметка, а не проверка установленного приложения.
 
 - **Настройки → Приколы → Режим картошки** — до 144p и 15 кадров/с для видео и историй. «Картофельные фризы» задерживают только картинку. Исходный файл загружается как обычно.
-- **Настройки → Общие → Быстрые фразы** — до трёх кнопок по 80 символов. Нажатие вставляет фразу в черновик, а не отправляет её.
 - Перетащи папку мышью в левой панели, чтобы изменить порядок в Telegram. «Все чаты» остаётся сверху. Опросы теперь показывают варианты и доступные проценты прямо в переписке.
 
 - **Пароль чата.** Включи код приложения, затем открой профиль чата и задай другой пароль. После выхода из чата снова потребуется пароль. Сначала удали копию из второго пространства, если она есть. Это блокировка на устройстве: история в локальной базе защищена основным ключом, а шифрование Telegram не меняется. Перед откатом на старую версию сними пароли чатов, иначе старая версия не откроет профиль.

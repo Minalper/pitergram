@@ -1,6 +1,6 @@
 [package]
 name = "oxigram-core"
-version = "0.7.1"
+version = "0.8.0"
 description = "Telegram backend of Oxigram (no UI inside)"
 authors = ["Timon2306"]
 license = "MIT"

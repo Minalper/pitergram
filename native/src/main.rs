@@ -18,11 +18,13 @@ mod buttons;
 mod call_panel;
 mod chat_password;
 mod contacts;
+mod create_channel;
 mod context_menu;
 mod downloads;
 mod drafts;
 mod group_admin;
 mod invite_bot;
+mod farm;
 mod jokes;
 mod profile_tools;
 mod network_audit;
@@ -143,6 +145,7 @@ struct App {
     /// When viewing a channel post's comments, the thread root message ID in
     /// `chat` (the discussion group); `None` for normal chats.
     thread: Option<i32>,
+    linked_group: Option<oxigram_core::actions::FoundChat>,
     /// The open chat's messages, oldest first, one per row of `message_model`.
     messages: Vec<MessageRow>,
     keyboard: Option<(i32, ReplyKeyboard, i32)>,
@@ -373,6 +376,7 @@ fn main() {
             avatar_pending: HashSet::new(),
             chat: None,
             thread: None,
+            linked_group: None,
             messages: Vec::new(),
             keyboard: None,
             keyboard_revision: 0,
@@ -503,6 +507,7 @@ fn main() {
     group_admin::wire(&ui);
     profile_tools::wire(&ui);
     jokes::wire(&ui);
+    farm::wire(&ui);
     phrases::wire(&ui);
     polls::wire(&ui);
     network_audit::wire(&ui);
@@ -525,6 +530,7 @@ fn main() {
     links::wire(&ui);
     buttons::wire(&ui);
     ui.on_open_discussion(open_discussion);
+    ui.on_leave_discussion(|| navigate_chat(false));
     let weak = ui.as_weak();
     ui.on_latin_shortcut(move |text| {
         let Some(latin) = latin_shortcut(&text) else {
@@ -587,6 +593,7 @@ fn main() {
     drafts::wire(&ui);
     bot_commands::wire(&ui);
     contacts::wire(&ui);
+    create_channel::wire(&ui);
     stories::wire(&ui);
     profile::wire(&ui);
     pinned::wire(&ui);
@@ -695,6 +702,7 @@ fn clear_account_modals(ui: &AppWindow) {
     invite_bot::clear(ui);
     group_admin::clear(ui);
     profile_tools::clear(ui);
+    farm::clear(ui);
     jokes::clear(ui);
     phrases::clear(ui);
     polls::clear(ui);
@@ -705,6 +713,8 @@ fn clear_account_modals(ui: &AppWindow) {
     ui.invoke_send_cancel();
     ui.set_toast(Default::default());
     folders::clear(ui);
+    ui.set_create_channel_open(false);
+    ui.set_create_channel_busy(false);
     ui.set_confirm_open(false);
     ui.set_confirm_title(Default::default());
     ui.set_confirm_text(Default::default());
@@ -1345,20 +1355,25 @@ fn open_chat(peer: i64) {
     open_chat_at(peer, None);
 }
 
-/// Opens a chat; with `target`, around that message instead of at the end.
-/// "12 comments" under a channel post: opens the post's comment thread
-/// via `messages.getReplies` instead of dumping into the whole discussion group.
 fn open_discussion(message_id: i32) {
-    let Some(Some((peer, generation))) = with_app(|app| Some((app.chat?, app.generation))) else {
+    let Some(Some((peer, generation))) = with_app(|app| {
+        let ui = app.ui.upgrade()?;
+        if ui.get_stage() != "ready" || ui.get_space_open() || ui.get_streaming() || tg().is_locked()
+            || app.thread.is_some() || !app.messages.iter().any(|m| m.id == message_id && m.comments != 0)
+        {
+            return None;
+        }
+        Some((app.chat?, app.generation))
+    }) else {
         return;
     };
     run(
         async move { oxigram_core::chats::discussion(tg(), peer, message_id).await },
         move |result| match result {
-            Ok((discussion_peer, thread_id)) => {
-                if with_app(|a| a.generation) == Some(generation) {
-                    chat_password::request(discussion_peer, chat_password::Action::Thread(peer, message_id, thread_id));
-                }
+            _ if with_app(|a| (a.generation, a.chat)) != Some((generation, Some(peer))) => {}
+            Ok((group, thread_id)) => {
+                with_app(|app| search::remember_stranger(app, &group));
+                chat_password::request(group.id, chat_password::Action::Thread(peer, message_id, thread_id));
             }
             Err(err) => menus::toast(format::error(&err)),
         },
@@ -1370,7 +1385,9 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
     recording::cancel();
     pictures::close_viewer();
     let Some(generation) = with_app(|app| {
+        // Back from a thread reopens this entry rather than stepping past the post.
         app.nav_history.visit(channel_peer, Some(post_id));
+        app.pinned = pinned::Pinned::default();
         app.chat = Some(discussion_peer);
         app.thread = Some(thread_id);
         app.change_chat_generation();
@@ -1397,8 +1414,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
             ui.set_chat_has_photo(false);
             ui.set_chat_subtitle(SharedString::new());
             ui.set_chat_error(SharedString::new());
-            ui.set_commands_allowed(true);
-            ui.set_chat_can_post(true);
+            app.show_chat_rights(&ui);
             ui.invoke_close_commands();
             ui.set_chat_open(true);
             ui.set_history_loading(true);
@@ -1410,6 +1426,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
     }) else {
         return;
     };
+    picker::reset();
     profile::chat_changed();
     tg().ui.set_active_chat(Some(discussion_peer));
     with_app(reactions::load_allowed);
@@ -1439,6 +1456,9 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
 
 /// The comments label of a channel post, empty when it has no discussion.
 fn comments_text(comments: i32) -> String {
+    if comments == -1 {
+        return tr!("Comments");
+    }
     if comments <= 0 {
         return String::new();
     }
@@ -1477,7 +1497,7 @@ fn navigate_chat(forward: bool) {
             return;
         }
     }
-    let next = with_app(|app| app.nav_history.step(forward, app.chat.is_some())).flatten();
+    let next = with_app(|app| app.nav_history.step(forward, app.chat.is_some() && app.thread.is_none())).flatten();
     if let Some((peer, target)) = next {
         chat_password::request(peer, chat_password::Action::Open(target, false));
     }
@@ -1680,6 +1700,9 @@ fn load_older() {
         }
         let peer = app.chat?;
         let before = app.messages.first()?.id;
+        if app.thread == Some(before) {
+            return None;
+        }
         app.history_loading = true;
         if let Some(ui) = app.ui.upgrade() {
             ui.set_history_loading(true);
@@ -1964,7 +1987,7 @@ impl App {
         let dialog = self.chat.and_then(|peer| self.dialog(peer));
         // A found public chat the user is not in: read it, or join it.
         let join = match (self.chat, dialog) {
-            (Some(peer), Some(d)) if self.search.joinable(peer) => {
+            (Some(peer), Some(d)) if self.thread.is_none() && self.search.joinable(peer) => {
                 if d.kind == "channel" {
                     tr!("Subscribe")
                 } else {
@@ -1976,7 +1999,7 @@ impl App {
         ui.set_chat_join(join.as_str().into());
         ui.set_chat_can_post(join.is_empty() && dialog.is_none_or(|d| d.can_post));
         ui.set_commands_allowed(
-            dialog.is_some_and(|d| d.kind == "group" || (d.kind == "user" && d.bot)),
+            self.thread.is_none() && dialog.is_some_and(|d| d.kind == "group" || (d.kind == "user" && d.bot)),
         );
         ui.set_chat_muted(dialog.is_some_and(|d| d.muted));
     }
@@ -2171,12 +2194,14 @@ impl App {
         } else {
             None
         };
+        let discussion = parts.iter().filter(|p| p.comments != 0).max_by_key(|p| p.comments);
         // Reactions go under the picture, with the time below them.
         let media_only = media.is_some()
             && text.is_empty()
             && label.is_empty()
             && file_items.is_empty()
-            && !has_reactions;
+            && !has_reactions
+            && discussion.is_none();
         MessageItem {
             id: m.id,
             is_poll: m.kind == "poll",
@@ -2187,8 +2212,8 @@ impl App {
             media: label.into(),
             media_link: media_link.into(),
             buttons: buttons::rows(m),
-            comments_text: comments_text(parts.iter().map(|p| p.comments).max().unwrap_or(0))
-                .into(),
+            comments_text: discussion.map(|p| comments_text(p.comments)).unwrap_or_default().into(),
+            comments_id: discussion.map_or(0, |p| p.id),
             track: track.kind,
             track_title: track.title.into(),
             track_total: track.total.into(),
@@ -2317,6 +2342,12 @@ impl App {
             self.messages[index] = row;
             self.refresh_keyboard();
             self.refresh_row(index);
+            return;
+        }
+        if let Some(root) = self.thread
+            && row.id != root && row.reply_to_id != Some(root)
+            && !row.reply_to_id.is_some_and(|id| self.messages.iter().any(|m| m.id == id))
+        {
             return;
         }
         // A window around a found message has no end to append to.
@@ -2455,7 +2486,7 @@ impl App {
                     {
                         self.show_subtitle(&ui, None);
                     }
-                    let open = reading_chat(
+                    let open = self.thread.is_none() && reading_chat(
                         self.chat,
                         message.peer_id,
                         notify::streaming()
@@ -2498,14 +2529,7 @@ impl App {
                     if open && !message.outgoing {
                         read_now = Some(message.peer_id);
                     }
-                    let in_thread = self.thread.is_some_and(|t| {
-                        self.chat == Some(message.peer_id)
-                            && message.reply_to_id != Some(t)
-                            && message.id != t
-                    });
-                    if !in_thread {
-                        self.add_message(message);
-                    }
+                    self.add_message(message);
                 }
                 UiEvent::Edited { message } => {
                     space::changed(Some(message.peer_id));
@@ -2633,6 +2657,12 @@ mod latin_shortcut_tests {
         assert_eq!(latin_shortcut("Я"), Some("Z"));
         assert_eq!(latin_shortcut("v"), None);
         assert_eq!(latin_shortcut("б"), None);
+    }
+
+    #[test]
+    fn empty_discussion_has_a_link_but_disabled_comments_do_not() {
+        assert!(!super::comments_text(-1).is_empty());
+        assert!(super::comments_text(0).is_empty());
     }
 
     #[test]

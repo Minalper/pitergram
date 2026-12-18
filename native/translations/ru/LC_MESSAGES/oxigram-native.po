@@ -613,6 +613,93 @@ msgstr "Режим картошки · 144p / 15 кадров/с"
 msgid "Comic freezes"
 msgstr "Картофельные фризы"
 
+msgid "Buy seed"
+msgstr "Купить семена"
+
+msgid "Channel name"
+msgstr "Название канала"
+
+msgid "Coins"
+msgstr "Монеты"
+
+msgid "Collect"
+msgstr "Собрать"
+
+msgid "Could not load or save the farm."
+msgstr "Не удалось открыть или сохранить ферму."
+
+msgid "Description (optional)"
+msgstr "Описание (необязательно)"
+
+msgid "For a voluntary badge, add #Pitergram on its own line in your Telegram bio. Anyone who sees your bio can see the tag."
+msgstr "Хочешь значок? Добавь #Pitergram отдельной строкой в «О себе» в Telegram. Метку увидят все, кому видно описание."
+
+msgid "New channel"
+msgstr "Создать канал"
+
+msgid "New private channel"
+msgstr "Новый частный канал"
+
+msgid "Official channel"
+msgstr "Официальный канал"
+
+msgid "Plant"
+msgstr "Посадить"
+
+msgid "Potato farm"
+msgstr "Картофельная ферма"
+
+msgid "Potatoes"
+msgstr "Картошка"
+
+msgid "Random quizzes every 30–180 seconds. Wrong answer? A bomb drops!"
+msgstr "Случайный пример каждые 30–180 секунд. Ошибёшься — упадёт бомба!"
+
+msgid "Ready to harvest!"
+msgstr "Пора собирать урожай!"
+
+msgid "Seeds"
+msgstr "Семена"
+
+msgid "Sell all"
+msgstr "Продать всё"
+
+msgid "Water"
+msgstr "Полить"
+
+msgid "Water once a day for 3 days."
+msgstr "Поливай раз в день три дня."
+
+msgid "Watered today"
+msgstr "Сегодня уже полито"
+
+msgid "Wrong answer? Boom!"
+msgstr "Ошибёшься — бабах!"
+
+msgid "Button name"
+msgstr "Название кнопки"
+
+msgid "Check your chats before creating another channel."
+msgstr "Проверь список чатов перед повторным созданием канала."
+
+msgid "Click a button above the message field to send immediately."
+msgstr "Кнопка над полем ввода сразу отправляет фразу."
+
+msgid "Enter a channel name (1–128 characters)."
+msgstr "Введи название канала (1–128 символов)."
+
+msgid "Telegram does not allow this account to create channels."
+msgstr "Telegram запретил этому аккаунту создавать каналы."
+
+msgid "The description can have up to 255 characters."
+msgstr "В описании допускается до 255 символов."
+
+msgid "You have reached Telegram's channel limit."
+msgstr "Достигнут лимит каналов Telegram."
+
+msgid "Open discussion group"
+msgstr "Открыть группу обсуждения"
+
 msgid "Potato bomb"
 msgstr "Картофельная бомба"
 

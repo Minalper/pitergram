@@ -203,7 +203,7 @@ fn pick(index: i32) {
         }
         let reply = match app.compose {
             Compose::Reply(id) => Some(id),
-            _ => None,
+            _ => app.thread,
         };
         window.set_picker_open(false);
         Some((app.chat?, app.generation, reply))

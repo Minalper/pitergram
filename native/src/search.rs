@@ -322,7 +322,11 @@ pub(crate) fn goto_message(peer: i64, id: i32, generation: u64) {
     })
     .unwrap_or(true);
     if !loaded {
-        load_window(peer, id, generation);
+        if with_app(|app| app.thread).flatten().is_some() {
+            crate::open_chat_at(peer, Some(id));
+        } else {
+            load_window(peer, id, generation);
+        }
     }
 }
 
@@ -484,6 +488,9 @@ pub(crate) fn remember_stranger(app: &mut App, chat: &FoundChat) {
         let row = stranger_row(chat.id, &chat.kind, &chat.title, chat.photo_id.clone());
         app.search.strangers.insert(chat.id, row);
     }
+    if chat.joinable && app.search.strangers.contains_key(&chat.id) {
+        app.search.joinable.insert(chat.id);
+    }
 }
 
 fn stranger_row(id: i64, kind: &str, title: &str, photo_id: Option<String>) -> DialogRow {
@@ -554,13 +561,7 @@ fn show_found(app: &mut App, messages: Vec<FoundMessage>, chats: Vec<FoundChat>)
         if crate::chat_password::protected(chat.id) || app.dialogs.iter().any(|d| d.id == chat.id) || app.shown.contains(&chat.id) {
             continue;
         }
-        if app.dialog(chat.id).is_none() {
-            let row = stranger_row(chat.id, &chat.kind, &chat.title, chat.photo_id.clone());
-            app.search.strangers.insert(chat.id, row);
-        }
-        if chat.joinable {
-            app.search.joinable.insert(chat.id);
-        }
+        remember_stranger(app, &chat);
         let item = found_item(app, chat.id, &chat.kind, &chat.title, found_line(&chat), 0);
         app.search.chat_peers.push(chat.id);
         app.search.chat_model.push(item);
