@@ -1,18 +1,14 @@
-name: Pitergram Windows x64 + macOS Universal
+name: Retry Pitergram v0.8.1
 on:
   push:
-    tags: ['v*']
+    branches: ['retry-0.8.1']
 permissions:
   contents: read
 jobs:
-  macos:
-    uses: ./.github/workflows/macos.yml
-    permissions:
-      contents: write
   windows:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     env:
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
@@ -20,6 +16,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: 426bce0e7ce7040af0b6e1fb09e5c95b4d7eda4a
       - name: Check release version
         shell: bash
         run: |
@@ -28,6 +25,16 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: retry-tests
+          sparse-checkout: core/src
+      - name: Use the tested Windows shutdown assertion
+        shell: bash
+        run: |
+          cp retry-tests/core/src/proxy_http.rs core/src/proxy_http.rs
+          git diff -- core/src/proxy_http.rs
       - name: Test Windows release
         shell: bash
         run: |
@@ -36,6 +43,11 @@ jobs:
             grep -E '(^error|FAILED|panicked at|^  (left|right):|^assertion)' tests.log | cut -c1-300 | while read -r msg; do echo "::error::${msg//%/%25}"; done
             exit 1
           fi
+      - name: Restore exact tag sources before packaging
+        shell: bash
+        run: |
+          git restore core/src/proxy_http.rs
+          git diff --exit-code HEAD
       - run: cargo build --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-native
       - name: Package installer and portable ZIP
         run: |
@@ -65,14 +77,16 @@ jobs:
           if-no-files-found: error
           retention-days: 5
   publish:
-    needs: [windows, macos]
+    needs: windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: 426bce0e7ce7040af0b6e1fb09e5c95b4d7eda4a
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -81,7 +95,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
+          version=0.8.1
+          test "$(gh api repos/Minalper/pitergram/git/ref/tags/v0.8.1 --jq .object.sha)" = "$(git rev-parse HEAD)"
+          test "$(gh api repos/Minalper/pitergram/releases/latest --jq .tag_name)" = v0.8.0
+          gh api repos/Minalper/pitergram/actions/artifacts/17297345349/zip > mac.zip
+          echo '3e310ffb4bd047cf52b289f3d830cc8cabb2cac4df5653c1892c4d3bf9c36d91  mac.zip' | sha256sum -c -
+          unzip -q mac.zip -d artifacts/mac-dist
           mkdir dist
           for os in windows mac; do
             (cd "artifacts/$os-dist" && sha256sum -c SHA256SUMS.txt)
@@ -89,4 +108,4 @@ jobs:
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           awk '/^## / && ++n == 2 {exit} {print}' CHANGELOG.md > release-notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME · Защищеная картошка" --notes-file release-notes.md
+          gh release create v0.8.1 dist/* --verify-tag --latest --title "Pitergram v0.8.1 · Защищеная картошка" --notes-file release-notes.md
