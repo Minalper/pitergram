@@ -144,17 +144,6 @@ fn save(rows: &[QuickPhrase]) -> io::Result<()> {
     result
 }
 
-// The vault media key changes when a passcode is enabled, changed or removed.
-pub fn rekey(ui: &AppWindow) {
-    let rows = ui.get_phrases();
-    if rows.row_count() == 0 {
-        forget_file();
-    } else if save(&rows.iter().collect::<Vec<_>>()).is_err() {
-        forget_file();
-        menus::toast(tr!("Could not save quick phrases"));
-    }
-}
-
 pub fn wire(window: &AppWindow) {
     window.on_save_phrase(|index, name, text, delete| {
         let Some(ui) = crate::ui() else { return false };

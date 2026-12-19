@@ -700,6 +700,39 @@ msgstr "Досягнуто ліміту каналів Telegram."
 msgid "Open discussion group"
 msgstr "Відкрити групу обговорення"
 
+msgid "Automatic installation disabled: no trusted signing key."
+msgstr "Автовстановлення вимкнено: немає довіреного ключа підпису."
+
+msgid "Locking disconnects Telegram. Some local metadata may remain readable. Replace short codes with a long, unique password."
+msgstr "Блокування відключає Telegram. Частина метаданих може залишитися відкритою. Заміни короткий код довгим унікальним паролем."
+
+msgid "Main passcode enabled."
+msgstr "Основний пароль увімкнено."
+
+msgid "Manual update only. Verify the source independently before installing."
+msgstr "Оновлення лише вручну. Перед встановленням перевір джерело незалежно від GitHub."
+
+msgid "Missing or invalid update signature. Installation cancelled."
+msgstr "Підпис відсутній або хибний. Встановлення скасовано."
+
+msgid "New passcode (12+ characters)"
+msgstr "Новий пароль (від 12 знаків)"
+
+msgid "Use a unique password with at least 12 non-space characters. It protects the session and message contents. There is no password recovery."
+msgstr "Задай унікальний пароль від 12 символів без урахування пробілів. Він захищає сесію та текст повідомлень. Відновити пароль неможливо."
+
+msgid "Use at least 12 non-space characters"
+msgstr "Потрібно від 12 символів без урахування пробілів"
+
+msgid "Invalid proxy settings. Direct connection blocked."
+msgstr "Помилка налаштувань проксі. Пряме з’єднання заблоковано."
+
+msgid "Voice calls are disabled while a proxy is enabled."
+msgstr "Дзвінки вимкнено: звук через проксі не передається."
+
+msgid "Without a main passcode, proxy credentials are saved unencrypted."
+msgstr "Без основного пароля дані проксі зберігаються незашифрованими."
+
 msgid "Potato bomb"
 msgstr "Картопляна бомба"
 

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::UiError;
+use crate::vault::{self, Key};
 
 const FILE_NAME: &str = "proxy.json";
 /// A Telegram data centre (DC 2), to check that the proxy can reach Telegram.
@@ -52,7 +53,6 @@ impl fmt::Debug for ProxyConfig {
             .field("kind", &self.kind)
             .field("host", &self.host)
             .field("port", &self.port)
-            .field("username", &self.username)
             .field("password", &if self.password.is_empty() { "" } else { "***" })
             .finish()
     }
@@ -84,8 +84,12 @@ impl ProxyConfig {
         Ok(())
     }
 
-    pub fn mtproxy_enabled(&self) -> bool {
-        self.enabled && self.kind == "mtproto"
+    pub(crate) fn blocked() -> Self {
+        Self { enabled: true, ..Default::default() }
+    }
+
+    pub fn allows_calls(&self) -> bool {
+        !self.enabled
     }
 
     /// Telegram Web's WebSocket endpoints instead of a proxy server.
@@ -110,7 +114,7 @@ impl ProxyConfig {
             "mtproto" => return crate::proxy_mt::configure(params, self, move |addr| {
                 crate::proxy_mt::dc_for(session.as_ref(), addr)
             }),
-            "http" => crate::proxy_http::local_url(self),
+            "http" => crate::proxy_http::local_url(self, params),
             "websocket" => {
                 use grammers_mtproto::transport::{Intermediate, Obfuscated};
                 params.transport = Box::new(|| Box::new(Obfuscated::new(Intermediate::new())));
@@ -155,22 +159,71 @@ fn path(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
-/// Only absence means direct. A damaged profile must block until repaired.
-pub fn load(dir: &Path) -> Option<ProxyConfig> {
-    match fs::read(path(dir)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-        Ok(raw) => if let Ok(config) = serde_json::from_slice(&raw) { return Some(config); },
-        Err(_) => (),
-    }
-    Some(ProxyConfig { enabled: true, ..Default::default() })
+const CONTEXT: &[u8] = b"Pitergram/proxy/v1";
+// A missing file or plain replacement after migration must not mean direct.
+const PROTECTED: &str = "proxy.protected";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealedProxy {
+    wrapped: Vec<u8>,
+    sealed: Vec<u8>,
 }
 
-pub fn save(dir: &Path, config: &ProxyConfig) -> io::Result<()> {
+pub(crate) fn present(dir: &Path) -> io::Result<bool> {
+    Ok(path(dir).try_exists()? || dir.join(PROTECTED).try_exists()?)
+}
+
+fn protect(dir: &Path, key: &Key, raw: &[u8]) -> io::Result<()> {
+    let route = Key::random();
+    let envelope = SealedProxy { wrapped: key.wrap(&route, CONTEXT), sealed: vault::seal(&route, raw) };
+    vault::write_atomic(&path(dir), &serde_json::to_vec(&envelope)?)?;
+    if !dir.join(PROTECTED).try_exists()? {
+        vault::write_atomic(&dir.join(PROTECTED), &[])?;
+    }
+    Ok(())
+}
+
+/// Migrate only on main unlock. Preserve even malformed legacy credentials under seal.
+fn read(dir: &Path, key: Option<&Key>) -> io::Result<Option<ProxyConfig>> {
+    let protected = dir.join(PROTECTED).try_exists()?;
+    let raw = match fs::read(path(dir)) {
+        Err(e) if !protected && e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    let raw = if let Some(key) = key {
+        if let Ok(envelope) = serde_json::from_slice::<SealedProxy>(&raw) {
+            let route = key.unwrap_key(&envelope.wrapped, CONTEXT).ok_or(io::ErrorKind::InvalidData)?;
+            let plain = vault::open(&route, &envelope.sealed).ok_or(io::ErrorKind::InvalidData)?;
+            if !protected { vault::write_atomic(&dir.join(PROTECTED), &[])?; }
+            plain
+        } else if protected {
+            return Err(io::ErrorKind::InvalidData.into());
+        } else {
+            protect(dir, key, &raw)?;
+            raw
+        }
+    } else if protected {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    } else {
+        raw
+    };
+    Ok(Some(serde_json::from_slice(&raw)?))
+}
+
+pub(crate) fn load(dir: &Path, key: Option<&Key>) -> Option<ProxyConfig> {
+    read(dir, key).unwrap_or_else(|_| Some(ProxyConfig::blocked()))
+}
+
+pub(crate) fn save(dir: &Path, config: &ProxyConfig, key: Option<&Key>) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let raw = serde_json::to_vec_pretty(config).map_err(io::Error::other)?;
-    let path = path(dir);
-    fs::write(&path, raw)?;
-    crate::config::restrict_to_owner(&path)
+    let raw = serde_json::to_vec_pretty(config)?;
+    if let Some(key) = key {
+        return protect(dir, key, &raw);
+    }
+    let marker = dir.join(PROTECTED);
+    if marker.try_exists()? { fs::remove_file(marker)?; }
+    vault::write_atomic(&path(dir), &raw)
 }
 
 /// Connects to Telegram through the proxy and returns how long it took.
@@ -299,12 +352,49 @@ mod tests {
     }
 
     #[test]
+    fn proxy_migrates_once_and_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("oxi-migrate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let key = Key::random();
+        let mut config = socks("proxy.example", 1080);
+        config.password = "legacy-password".into();
+        save(&dir, &config, None).unwrap();
+        let file = path(&dir);
+        assert_eq!(load(&dir, Some(&key)), Some(config.clone()));
+        let sealed = fs::read(&file).unwrap();
+        assert!(!String::from_utf8_lossy(&sealed).contains("legacy-password"));
+        assert_eq!(load(&dir, Some(&Key::random())), Some(ProxyConfig::blocked()));
+        assert_eq!(load(&dir, None), Some(ProxyConfig::blocked()));
+        assert_eq!(load(&dir, Some(&key)), Some(config));
+        let mut envelope: SealedProxy = serde_json::from_slice(&sealed).unwrap();
+        let route = key.unwrap_key(&envelope.wrapped, CONTEXT).unwrap();
+        envelope.wrapped = key.wrap(&route, b"other");
+        fs::write(&file, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        assert_eq!(load(&dir, Some(&key)), Some(ProxyConfig::blocked()));
+        fs::write(&file, serde_json::to_vec(&ProxyConfig::default()).unwrap()).unwrap();
+        assert_eq!(load(&dir, Some(&key)), Some(ProxyConfig::blocked()));
+        fs::remove_file(file).unwrap();
+        assert_eq!(load(&dir, Some(&key)), Some(ProxyConfig::blocked()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn proxy_blocks_direct_voice_even_when_invalid() {
+        for kind in ["http", "socks5", "websocket", "mtproto", ""] {
+            let mut config = ProxyConfig { kind: kind.into(), ..Default::default() };
+            assert!(config.allows_calls());
+            config.enabled = true;
+            assert!(!config.allows_calls());
+        }
+    }
+
+    #[test]
     fn corrupt_proxy_is_not_a_direct_connection() {
         let dir = std::env::temp_dir().join(format!("oxi-proxy-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        assert!(load(&dir).is_none());
+        assert!(load(&dir, None).is_none());
         fs::write(path(&dir), b"{").unwrap();
-        let config = load(&dir).unwrap_or_default();
+        let config = load(&dir, None).unwrap_or_default();
         fs::remove_dir_all(dir).unwrap();
         assert!(config.enabled && config.validate().is_err());
     }

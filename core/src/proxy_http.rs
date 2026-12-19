@@ -5,15 +5,13 @@
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Mutex;
+use tokio::task::JoinSet;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::proxy::ProxyConfig;
 
-/// The running bridge: the proxy it goes through and its local port.
-static BRIDGE: Mutex<Option<(ProxyConfig, u16)>> = Mutex::new(None);
 /// Longest response header accepted from the proxy.
 const MAX_HEADER: usize = 8 * 1024;
 
@@ -34,34 +32,25 @@ impl From<io::Error> for ConnectError {
     }
 }
 
-/// The SOCKS5 URL for grammers, starting (or reusing) the bridge for this
-/// proxy. Must run inside the Tokio runtime.
-pub fn local_url(config: &ProxyConfig) -> Option<String> {
-    let mut bridge = BRIDGE.lock().ok()?;
-    if let Some((running, port)) = bridge.as_ref()
-        && running == config
-    {
-        return Some(format!("socks5://127.0.0.1:{port}"));
-    }
+/// Tie credentials and relays to the pool, not to the process lifetime.
+pub fn local_url(config: &ProxyConfig, params: &mut grammers_client::sender::ConnectionParams) -> Option<String> {
     let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
     socket.set_nonblocking(true).ok()?;
     let port = socket.local_addr().ok()?.port();
     let listener = TcpListener::from_std(socket).ok()?;
-    *bridge = Some((config.clone(), port));
     let upstream = config.clone();
-    tokio::spawn(async move {
-        loop {
-            let Ok((client, _)) = listener.accept().await else { break };
-            // A newer bridge replaced this one (the proxy was changed).
-            let current = BRIDGE.lock().ok().and_then(|b| b.as_ref().map(|(_, p)| *p));
-            if current != Some(port) {
-                break;
-            }
+    let mut bridge = JoinSet::new();
+    bridge.spawn(async move {
+        let mut clients = JoinSet::new();
+        while let Ok((client, _)) = listener.accept().await {
+            while clients.try_join_next().is_some() {}
             let upstream = upstream.clone();
-            tokio::spawn(async move {
-                let _ = serve(client, &upstream).await;
-            });
+            clients.spawn(async move { serve(client, &upstream).await });
         }
+    });
+    params.transport = Box::new(move || {
+        let _keep_alive = &bridge;
+        Box::new(grammers_mtproto::transport::Full::new())
     });
     Some(format!("socks5://127.0.0.1:{port}"))
 }
@@ -239,7 +228,8 @@ mod tests {
             password: "p".into(),
             ..Default::default()
         };
-        let url = local_url(&config).unwrap();
+        let mut params = grammers_client::sender::ConnectionParams::default();
+        let url = local_url(&config, &mut params).unwrap();
         let local = url.trim_start_matches("socks5://").to_owned();
         let mut stream = tokio_socks::tcp::Socks5Stream::connect(local.as_str(), ("149.154.167.51", 443))
             .await
@@ -248,5 +238,11 @@ mod tests {
         let mut back = [0u8; 5];
         stream.read_exact(&mut back).await.unwrap();
         assert_eq!(&back, b"hello");
+        drop(params);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while TcpStream::connect(&local).await.is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("the proxy listener survived its pool");
     }
 }

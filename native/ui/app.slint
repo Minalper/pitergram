@@ -2986,6 +2986,7 @@ component SettingsPanel inherits Rectangle {
     callback cycle-auto-lock();
     callback lock-now();
     // Updates, in "О программе"
+    in property <bool> update-trusted;
     in property <string> update-version;
     in property <string> update-status;
     in property <bool> update-busy;
@@ -3287,19 +3288,18 @@ component SettingsPanel inherits Rectangle {
                     spacing: 10px;
                     Text {
                         text: root.passcode-on
-                            ? @tr("Pitergram data on this computer is encrypted. It can't be read without the code; when locked, Pitergram disconnects from Telegram.")
-                            : @tr("The passcode encrypts the session, API keys and chat cache on this computer (Argon2id and ChaCha20-Poly1305). The code is stored only by you: a forgotten code can't be recovered.");
+                            ? @tr("Locking disconnects Telegram. Some local metadata may remain readable. Replace short codes with a long, unique password.")
+                            : @tr("Use a unique password with at least 12 non-space characters. It protects the session and message contents. There is no password recovery.");
                         color: Theme.dim;
                         font-size: 13px;
                         wrap: word-wrap;
-                        height: 72px;
                     }
 
                     if !root.passcode-on: VerticalLayout {
                         spacing: 8px;
                         pc-new := Field {
                             password: true;
-                            placeholder: @tr("New passcode (at least 4 characters)");
+                            placeholder: @tr("New passcode (12+ characters)");
                             enabled: !root.passcode-busy;
                         }
 
@@ -3362,7 +3362,7 @@ component SettingsPanel inherits Rectangle {
                             spacing: 8px;
                             pc-new2 := Field {
                                 password: true;
-                                placeholder: @tr("New passcode");
+                                placeholder: @tr("New passcode (12+ characters)");
                                 enabled: !root.passcode-busy;
                             }
 
@@ -3678,7 +3678,11 @@ component SettingsPanel inherits Rectangle {
                                 root.update-check();
                             }
                         }
-                        if root.update-version != "": Button {
+                        if root.update-version != "" && !root.update-trusted: Text {
+                            text: @tr("Manual update only. Verify the source independently before installing.");
+                            color: Theme.dim; font-size: 13px; wrap: word-wrap;
+                        }
+                        if root.update-version != "" && root.update-trusted: Button {
                             text: @tr("Update");
                             enabled: !root.update-busy;
                             clicked => {
@@ -3740,7 +3744,7 @@ component SettingsPanel inherits Rectangle {
                         about-bug-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-url("https://github.com/Minalper/pitergram/issues");
+                                root.open-url("https://github.com/Minalper/pitergram/issues/new?template=bug_report.yml");
                             }
                         }
                         HorizontalLayout {
@@ -3845,6 +3849,7 @@ export component AppWindow inherits Window {
     callback cycle-auto-lock();
     callback lock-now();
     // A newer release ("0.3.1"), the check's state, the download's progress
+    in property <bool> update-trusted;
     in property <string> update-version;
     in property <string> update-status;
     in-out property <bool> update-busy;
@@ -3906,6 +3911,8 @@ export component AppWindow inherits Window {
     in property <bool> chat-open;
     in property <string> chat-title;
     in property <bool> voice-available;
+    in property <bool> proxy-blocks-calls;
+    private property <bool> can-dial: root.voice-available && !root.proxy-blocks-calls && root.voice-id == "";
     in property <bool> note-available;
     in property <bool> note-sending;
     in property <string> note-state;
@@ -5224,7 +5231,7 @@ export component AppWindow inherits Window {
                 Rectangle {
                     height: 52px;
                     background: Theme.raised;
-                    if root.voice-available && root.voice-id == "" && !root.select-mode: Button {
+                    if root.can-dial && !root.select-mode: Button {
                         x: parent.width - 160px;
                         y: 8px;
                         width: 104px;
@@ -5276,7 +5283,7 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         padding-left: 14px;
-                        padding-right: root.voice-available && root.voice-id == "" ? 164px : 52px;
+                        padding-right: root.can-dial ? 164px : 52px;
                         spacing: 10px;
                         VerticalLayout {
                             alignment: center;
@@ -7165,7 +7172,7 @@ export component AppWindow inherits Window {
                             mouse-cursor: pointer;
                             clicked => {
                                 root.drawer-open = false;
-                                root.open-link("https://github.com/Minalper/pitergram/issues");
+                                root.open-link("https://github.com/Minalper/pitergram/issues/new?template=bug_report.yml");
                             }
                         }
                         drawer-bug-row := HorizontalLayout {
@@ -7232,6 +7239,7 @@ export component AppWindow inherits Window {
         cycle-language => {
             root.cycle-language();
         }
+        update-trusted: root.update-trusted;
         update-version: root.update-version;
         update-status: root.update-status;
         update-busy: root.update-busy;
@@ -7490,8 +7498,9 @@ export component AppWindow inherits Window {
             enabled: root.proxy-enabled && !root.proxy-busy;
             text <=> root.proxy-secret;
         }
-        if root.proxy-kind == "mtproto": Text {
-            text: @tr("MTProxy disables calls and GitHub updates.");
+        if root.proxy-enabled: Text {
+            text: root.proxy-kind == "mtproto" ? @tr("MTProxy disables calls and GitHub updates.")
+                : @tr("Voice calls are disabled while a proxy is enabled.");
             color: Theme.dim;
             font-size: 12px;
             wrap: word-wrap;
@@ -7512,12 +7521,15 @@ export component AppWindow inherits Window {
             }
         }
 
+        if !root.passcode-on: Text {
+            text: @tr("Without a main passcode, proxy credentials are saved unencrypted.");
+            color: Theme.text; font-size: 12px; wrap: word-wrap;
+        }
         if root.proxy-status != "": Text {
             text: root.proxy-status;
             color: root.proxy-status-ok ? #6fd388 : Theme.danger;
             font-size: 13px;
-            overflow: elide;
-            height: 18px;
+            wrap: word-wrap;
         }
 
         HorizontalLayout {

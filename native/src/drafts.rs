@@ -9,7 +9,6 @@ use std::time::Duration;
 use crate::messages::Compose;
 use crate::{AppWindow, with_app};
 
-const FILE: &str = "native-drafts.json";
 /// Typing is written to disk this long after the last keystroke.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 
@@ -18,26 +17,27 @@ struct Drafts {
     by_peer: HashMap<i64, String>,
     save_pending: bool,
     save_failed: bool,
+    unavailable: bool,
 }
 
 thread_local! {
     static DRAFTS: RefCell<Drafts> = RefCell::new(Drafts::default());
 }
 
-/// Reads the saved drafts; call once at start-up (after the folder is set).
+/// Only after primary sign-in; the second code never opens these drafts.
 pub fn load() {
-    let Some(dir) = crate::settings::dir() else { return };
-    let map: HashMap<i64, String> = std::fs::read_to_string(dir.join(FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<HashMap<String, String>>(&text).ok())
-        .map(|raw| {
-            raw.into_iter()
-                .filter_map(|(peer, text)| Some((peer.parse().ok()?, text)))
-                .filter(|(_, text)| !text.trim().is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    DRAFTS.with(|drafts| drafts.borrow_mut().by_peer = map);
+    let mut drafts = Drafts::default();
+    match crate::tg().load_drafts() {
+        Ok(mut rows) => {
+            rows.retain(|_, text| !text.trim().is_empty());
+            drafts.by_peer = rows;
+        }
+        Err(err) => {
+            drafts.unavailable = true;
+            crate::menus::toast(crate::format::error(&err));
+        }
+    }
+    DRAFTS.set(drafts);
 }
 
 /// The draft of a chat, empty when there is none.
@@ -73,12 +73,6 @@ pub fn set(peer: i64, text: &str) -> bool {
     changed
 }
 
-/// Forgets every draft (sign-out).
-pub fn clear() {
-    DRAFTS.with(|drafts| drafts.borrow_mut().by_peer.clear());
-    write_now();
-}
-
 fn save_soon() {
     if crate::settings::dir().is_none() {
         return;
@@ -92,50 +86,26 @@ fn save_soon() {
     }
 }
 
-/// A passcode was set: the readable drafts file goes; drafts stay in memory
-/// until the app locks or quits.
-pub fn forget_file() {
-    if let Some(dir) = crate::settings::dir() {
-        oxigram_core::vault::shred(&dir.join(FILE));
-    }
-}
-
-/// The passcode was turned off: drafts are kept on disk again.
-pub fn save_now() {
-    write_now();
-}
-
-/// On lock: drafts are decrypted data too.
+/// Reset the timer flags too: an old callback must not save an empty map.
 pub fn forget_all() {
-    DRAFTS.with(|drafts| drafts.borrow_mut().by_peer.clear());
+    DRAFTS.set(Drafts { unavailable: true, ..Default::default() });
 }
 
-pub fn prepare_switch() -> bool {
-    if crate::tg().passcode_on() {
-        // Protected drafts are intentionally RAM-only. Never export them to switch.
-        return DRAFTS.with(|d| d.borrow().by_peer.is_empty());
-    }
-    if DRAFTS.with(|d| {
-        let drafts = d.borrow();
-        drafts.save_pending || drafts.save_failed
-    }) {
-        write_now();
-    }
-    DRAFTS.with(|d| !d.borrow().save_failed)
+pub fn flush() -> bool {
+    DRAFTS.with(|drafts| {
+        let mut drafts = drafts.borrow_mut();
+        if drafts.save_pending || drafts.save_failed {
+            drafts.save_pending = false;
+            drafts.save_failed = drafts.unavailable || crate::tg().save_drafts(&drafts.by_peer).is_err();
+        }
+        !drafts.save_failed
+    })
 }
 
 fn write_now() {
-    let Some(dir) = crate::settings::dir() else { return };
-    if crate::tg().passcode_on() {
-        return;
+    if !flush() {
+        crate::menus::toast(oxigram_core::tr!("Could not save"));
     }
-    DRAFTS.with(|drafts| {
-        let mut drafts = drafts.borrow_mut();
-        let raw: HashMap<String, &String> = drafts.by_peer.iter().map(|(peer, text)| (peer.to_string(), text)).collect();
-        let saved = serde_json::to_string(&raw).is_ok_and(|text| crate::accounts::replace(&dir.join(FILE), &text).is_ok());
-        drafts.save_pending = false;
-        drafts.save_failed = !saved;
-    });
 }
 
 pub fn wire(window: &AppWindow) {
@@ -154,6 +124,16 @@ pub fn wire(window: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_discards_pending_callbacks_not_the_saved_file() {
+        set(7, "private draft");
+        DRAFTS.with(|d| d.borrow_mut().save_pending = true);
+        forget_all();
+        assert!(flush());
+        assert_eq!(preview(7), None);
+        assert!(get(7).is_empty());
+    }
 
     #[test]
     fn blank_text_is_no_draft() {

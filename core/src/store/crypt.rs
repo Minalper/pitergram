@@ -20,7 +20,11 @@ use crate::vault::{self, Key};
 const MAGIC: &[u8; 4] = b"OXE1";
 
 /// The columns sealed with a passcode: (table, column).
-pub const SEALED: [(&str, &str); 9] = [
+pub const SEALED: [(&str, &str); 13] = [
+    ("dialogs", "last_date"),
+    ("messages", "sender_id"),
+    ("messages", "date"),
+    ("messages", "reactions"),
     ("dialogs", "title"),
     ("dialogs", "last_text"),
     ("messages", "sender_name"),
@@ -108,14 +112,19 @@ pub fn convert(conn: &mut Connection, seal: bool) -> rusqlite::Result<()> {
         let function = if seal { "enc" } else { "dec" };
         tx.execute(&format!("UPDATE {table} SET {column} = {function}({column})"), [])?;
     }
+    tx.execute_batch("DROP TABLE IF EXISTS sealed_metadata_v1")?;
     tx.commit()?;
-    vacuum(conn)
+    vacuum(conn)?;
+    // Retry after a failed vacuum/checkpoint rather than marking migration complete.
+    if seal { conn.execute_batch("CREATE TABLE sealed_metadata_v1 (done INTEGER)")?; }
+    Ok(())
 }
 
 /// Rewrites the file and empties the WAL.
 pub fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("VACUUM")?;
-    let _ = conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+    let busy: i32 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 { return Err(rusqlite::Error::ExecuteReturnedResults); }
     Ok(())
 }
 

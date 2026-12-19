@@ -26,6 +26,8 @@ use crate::updates::{self, UiSink};
 
 #[path = "chat_password.rs"]
 mod chat_password;
+#[path = "drafts.rs"]
+mod drafts;
 #[path = "space.rs"]
 pub mod space;
 
@@ -158,7 +160,7 @@ impl Telegram {
             // players: left by a crash, they go before anything.
             let _ = std::fs::remove_dir_all(cache_dir.join("files"));
         }
-        let proxy = proxy::load(&config_dir).unwrap_or_default();
+        let proxy = if passcode { ProxyConfig::blocked() } else { proxy::load(&config_dir, None).unwrap_or_default() };
         Self {
             key: std::sync::Mutex::new(None),
             locked: std::sync::atomic::AtomicBool::new(passcode),
@@ -184,7 +186,8 @@ impl Telegram {
 
     /// The saved proxy settings.
     pub fn proxy(&self) -> ProxyConfig {
-        self.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let route = self.proxy.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_locked() { ProxyConfig::blocked() } else { route.clone() }
     }
 
     /// Saves the proxy and reconnects through it on the next request.
@@ -194,9 +197,18 @@ impl Telegram {
         if self.is_locked() {
             return Err(UiError::new("LOCKED", "enter the passcode first"));
         }
-        proxy::save(&self.config_dir, &config)?;
-        *self.proxy.lock().unwrap_or_else(|e| e.into_inner()) = config;
+        let key = self.key();
+        if key.is_none() && vault::path(&self.config_dir).try_exists()? {
+            return Err(UiError::new("LOCKED", "enter the passcode first"));
+        }
+        // Stop the direct media worker before committing a new route.
         self.disconnect(&mut inner).await;
+        let mut route = self.proxy.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(error) = proxy::save(&self.config_dir, &config, key.as_deref()) {
+            if config.enabled && !route.enabled { *route = ProxyConfig::blocked(); }
+            return Err(error.into());
+        }
+        *route = config;
         Ok(())
     }
 
@@ -389,9 +401,19 @@ impl Telegram {
         self.current(&mut inner).await
     }
 
+    fn convert_proxy(&self, key: Option<&vault::Key>) -> Result<(), UiError> {
+        let route = self.proxy.lock().unwrap_or_else(|e| e.into_inner());
+        route.validate()?;
+        if *route != ProxyConfig::default() || proxy::present(&self.config_dir)? {
+            proxy::save(&self.config_dir, &route, key)?;
+        }
+        Ok(())
+    }
+
     /// After a sign-out the passcode goes with the account's data; the API
     /// keys stay (as a plain file again).
     fn drop_passcode(&self) -> Result<(), UiError> {
+        vault::shred(&self.config_dir.join(drafts::FILE));
         if !self.passcode_on() {
             return Ok(());
         }
@@ -400,6 +422,7 @@ impl Telegram {
         {
             config::save_keys(&self.config_dir, &keys)?;
         }
+        self.convert_proxy(None)?;
         for path in [vault::path(&self.config_dir), self.config_dir.join(KEYS_SEALED), self.data_dir.join(DB_SEALED)] {
             vault::shred(&path);
         }
@@ -457,7 +480,7 @@ impl Telegram {
                 #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
                 me.id,
                 #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
-                !self.proxy().mtproxy_enabled(),
+                self.proxy().allows_calls(),
                 receiver,
                 Arc::clone(&connection.db),
                 Arc::clone(&self.ui),
@@ -661,7 +684,7 @@ impl Telegram {
 
     fn sealed_keys(&self, key: &vault::Key) -> Result<Option<ApiKeys>, UiError> {
         let raw = vault::read_sealed(&self.config_dir.join(KEYS_SEALED), key).map_err(vault_error)?;
-        Ok(raw.and_then(|raw| serde_json::from_slice(&raw).ok()))
+        raw.map(|raw| serde_json::from_slice(&raw).map_err(|_| vault_error(vault::VaultError::Damaged))).transpose()
     }
 
     /// Opens the database file with `key` installed for enc() / dec().
@@ -677,9 +700,36 @@ impl Telegram {
 
     /// Seals (`true`) or opens (`false`) the sensitive fields of the file.
     fn convert_db(&self, key: Arc<vault::Key>, seal: bool) -> Result<(), UiError> {
+        // Don't let the cache's rebuild-on-open path replace an unreadable database.
+        let path = self.data_dir.join(DB_FILE);
+        let probe = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        if probe.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))? != "ok" {
+            return Err(vault_error(vault::VaultError::Damaged));
+        }
+        drop(probe);
         let db = self.open_with(Some(key))?;
         let mut conn = db.lock().map_err(|_| UiError::internal("database lock"))?;
         store::crypt::convert(&mut conn, seal)?;
+        Ok(())
+    }
+
+    // Until lock.json is removed, either interrupted transition must finish sealed.
+    fn finish_sealing(&self, key: &Arc<vault::Key>) -> Result<(), UiError> {
+        self.convert_drafts(key, true)?;
+        vault::convert_phrases(&self.config_dir, key, true)?;
+        if self.data_dir.join(DB_FILE).try_exists()? {
+            self.convert_db(Arc::clone(key), true)?;
+        }
+        let plain = self.config_dir.join("config.json");
+        if plain.try_exists()? {
+            if !self.config_dir.join(KEYS_SEALED).try_exists()? {
+                return Err(vault_error(vault::VaultError::Damaged));
+            }
+            vault::shred(&plain);
+            config::clear_keys(&self.config_dir)?;
+        }
+        self.clear_cache();
+        std::fs::remove_file(self.config_dir.join("seal.pending"))?;
         Ok(())
     }
 
@@ -728,18 +778,36 @@ impl Telegram {
         }
         let keys = self.sealed_keys(&key)?;
         let key = Arc::new(key);
+        let route = proxy::load(&self.config_dir, Some(&key)).unwrap_or_default();
+        if inner.connection.is_some() && route != self.proxy() {
+            self.disconnect(&mut inner).await;
+        }
         // A database sealed whole (0.3.1 development builds): back to a file
         // with sealed fields.
         let whole = self.data_dir.join(DB_SEALED);
         if let Some(image) = vault::read_sealed(&whole, &key).map_err(vault_error)? {
             store::write_file(image, &self.data_dir.join(DB_FILE))?;
-            vault::shred(&whole);
             self.convert_db(Arc::clone(&key), true)?;
+            std::fs::remove_file(whole)?;
+        }
+        if self.config_dir.join("seal.pending").try_exists()? {
+            std::fs::create_dir_all(&self.data_dir)?;
+            self.lock_instance()?;
+            self.finish_sealing(&key)?;
+        } else if self.data_dir.join(DB_FILE).try_exists()? {
+            self.lock_instance()?;
+            let probe = rusqlite::Connection::open_with_flags(
+                self.data_dir.join(DB_FILE), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let migrated = probe.table_exists(None, "sealed_metadata_v1")?;
+            drop(probe);
+            if !migrated { self.convert_db(Arc::clone(&key), true)?; }
         }
         vault::set_media_key(Some(Arc::clone(&key)));
         if let Ok(mut slot) = self.key.lock() {
             *slot = Some(key);
         }
+        *self.proxy.lock().unwrap_or_else(|e| e.into_inner()) = route;
         self.locked.store(false, std::sync::atomic::Ordering::SeqCst);
         inner.keys = keys;
         Ok(())
@@ -754,12 +822,17 @@ impl Telegram {
             return self.current(&mut inner).await;
         }
         self.disconnect(&mut inner).await;
+        self.lock_disconnected(&mut inner);
+        Ok(UiState::Locked)
+    }
+
+    fn lock_disconnected(&self, inner: &mut Inner) {
         inner.keys = None;
         self.set_key(None);
+        *self.proxy.lock().unwrap_or_else(|e| e.into_inner()) = ProxyConfig::blocked();
         self.locked.store(true, std::sync::atomic::Ordering::SeqCst);
         // Pictures are sealed and stay; full files are readable and go.
         let _ = std::fs::remove_dir_all(self.cache_dir.join("files"));
-        Ok(UiState::Locked)
     }
 
     /// Turns the passcode on: seals the database and the API keys, then
@@ -770,30 +843,42 @@ impl Telegram {
         if self.key().is_some() || vault::path(&self.config_dir).try_exists()? {
             return Err(UiError::new("PASSCODE_SET", "a passcode is already set"));
         }
-        if !vault::valid_passcode(passcode) {
-            return Err(UiError::new("PASSCODE_SHORT", "at least 4 characters"));
+        if !vault::valid_main_passcode(passcode) {
+            return Err(UiError::new("PASSCODE_SHORT", "at least 12 non-whitespace characters"));
+        }
+        if inner.keys.is_none() && self.config_dir.join("config.json").try_exists()? {
+            return Err(vault_error(vault::VaultError::Damaged));
         }
         let passcode = passcode.to_owned();
-        let (file, key) = tokio::task::spawn_blocking(move || vault::create(&passcode))
+        let key = vault::Key::random();
+        let (file, key) = tokio::task::spawn_blocking(move || {
+            vault::wrap_main(&passcode, &key).map(|file| (file, key))
+        })
             .await
             .map_err(UiError::internal)?
             .map_err(vault_error)?;
         self.space_before_passcode()?;
+        self.load_drafts()?;
         self.disconnect(&mut inner).await;
+        std::fs::create_dir_all(&self.config_dir)?;
         let key = Arc::new(key);
         if let Some(keys) = &inner.keys {
             let raw = serde_json::to_vec(keys).map_err(UiError::internal)?;
             vault::write_sealed(&self.config_dir.join(KEYS_SEALED), &key, &raw)?;
+        } else if self.config_dir.join(KEYS_SEALED).try_exists()? {
+            std::fs::remove_file(self.config_dir.join(KEYS_SEALED))?;
         }
-        // Sealing the fields, then the vault: a crash between leaves fields
-        // sealed with a key that a retry would not have; so the vault first,
-        // and dec() still reads any field left plain.
+        self.proxy().validate()?;
+        vault::write_atomic(&self.config_dir.join("seal.pending"), &[])?;
         vault::save(&self.config_dir, &file)?;
-        if self.data_dir.join(DB_FILE).exists() {
-            self.convert_db(Arc::clone(&key), true)?;
+        let result = (|| {
+            self.convert_proxy(Some(&key))?;
+            self.finish_sealing(&key)
+        })();
+        if let Err(error) = result {
+            self.lock_disconnected(&mut inner);
+            return Err(error);
         }
-        vault::shred(&self.config_dir.join("config.json"));
-        self.clear_cache();
         vault::set_media_key(Some(Arc::clone(&key)));
         if let Ok(mut slot) = self.key.lock() {
             *slot = Some(key);
@@ -804,6 +889,8 @@ impl Telegram {
     /// Checks a passcode without changing anything.
     async fn verify(&self, passcode: &str) -> Result<vault::Key, UiError> {
         let file = vault::load(&self.config_dir).ok_or_else(|| UiError::new("PASSCODE_NONE", "no passcode is set"))?;
+        let active = self.key().ok_or_else(|| UiError::new("LOCKED", "Enter the main passcode first"))?;
+        file.check_payload(&active).map_err(|_| vault_error(vault::VaultError::Damaged))?;
         let passcode = passcode.to_owned();
         tokio::task::spawn_blocking(move || vault::unlock(&file, &passcode))
             .await
@@ -818,69 +905,66 @@ impl Telegram {
         let key = self.verify(passcode).await?;
         self.require_no_chat_passwords()?;
         self.space_before_passcode()?;
+        self.load_drafts()?;
+        let keys = self.sealed_keys(&key)?;
+        if keys != inner.keys { return Err(vault_error(vault::VaultError::Damaged)); }
+        self.proxy().validate()?;
         self.disconnect(&mut inner).await;
         let key = Arc::new(key);
-        if let Some(image) = vault::read_sealed(&self.data_dir.join(DB_SEALED), &key).map_err(vault_error)? {
-            store::write_file(image, &self.data_dir.join(DB_FILE))?;
-        } else if self.data_dir.join(DB_FILE).exists() {
-            self.convert_db(Arc::clone(&key), false)?;
+        let pending = self.config_dir.join("seal.pending");
+        vault::write_atomic(&pending, &[])?;
+        // Block concurrent draft saves until the key and lock file agree again.
+        self.locked.store(true, std::sync::atomic::Ordering::SeqCst);
+        let result = (|| -> Result<(), UiError> {
+            if let Some(keys) = keys {
+                config::save_keys(&self.config_dir, &keys)?;
+                std::fs::OpenOptions::new().write(true).open(self.config_dir.join("config.json"))?.sync_all()?;
+            }
+            if self.data_dir.join(DB_FILE).try_exists()? {
+                self.convert_db(Arc::clone(&key), false)?;
+            }
+            self.convert_drafts(&key, false)?;
+            vault::convert_phrases(&self.config_dir, &key, false)?;
+            self.convert_proxy(None)?;
+            std::fs::remove_file(vault::path(&self.config_dir))?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            // Keep the marker until the proxy is back under seal as well.
+            let restored = self.convert_proxy(Some(&key));
+            self.lock_disconnected(&mut inner);
+            if restored.is_ok() {
+                let _ = self.finish_sealing(&key);
+            }
+            return Err(error);
         }
-        if let Some(keys) = self.sealed_keys(&key)? {
-            config::save_keys(&self.config_dir, &keys)?;
-        }
-        vault::shred(&vault::path(&self.config_dir));
+        let _ = std::fs::remove_file(pending);
         vault::shred(&self.data_dir.join(DB_SEALED));
         vault::shred(&self.config_dir.join(KEYS_SEALED));
         self.set_key(None);
+        self.locked.store(false, std::sync::atomic::Ordering::SeqCst);
         // Sealed pictures would no longer open.
         self.clear_cache();
         Ok(())
     }
 
-    /// A new passcode: everything is sealed again with the new key.
+    /// Only lock.json changes. Existing ciphertext and live handles keep their data key.
     pub async fn change_passcode(&self, old: &str, new: &str) -> Result<(), UiError> {
-        let mut inner = self.inner.lock().await;
+        let _inner = self.inner.lock().await;
         if self.is_locked() { return Err(UiError::new("LOCKED", "Enter the main passcode first")); }
-        if !vault::valid_passcode(new) {
-            return Err(UiError::new("PASSCODE_SHORT", "at least 4 characters"));
+        if !vault::valid_main_passcode(new) {
+            return Err(UiError::new("PASSCODE_SHORT", "at least 12 non-whitespace characters"));
         }
-        let old_key = self.verify(old).await?;
+        let key = self.verify(old).await?;
+        // Keep the distinct-code guards: a secondary code must never become a main login.
         self.require_no_chat_passwords()?;
-        let new_passcode = new.to_owned();
-        let (file, key) = tokio::task::spawn_blocking(move || vault::create(&new_passcode))
+        self.space_before_passcode()?;
+        let new = new.to_owned();
+        let file = tokio::task::spawn_blocking(move || vault::wrap_main(&new, &key))
             .await
             .map_err(UiError::internal)?
             .map_err(vault_error)?;
-        self.space_before_passcode()?;
-        self.disconnect(&mut inner).await;
-        let keys_path = self.config_dir.join(KEYS_SEALED);
-        let keys = vault::read_sealed(&keys_path, &old_key).map_err(vault_error)?;
-        let (old_key, key) = (Arc::new(old_key), Arc::new(key));
-        if self.data_dir.join(DB_FILE).exists() {
-            // Opened with the old key, sealed with the new one, in one go.
-            let db = self.open_with(Some(old_key))?;
-            let mut conn = db.lock().map_err(|_| UiError::internal("database lock"))?;
-            let tx = conn.transaction()?;
-            for (table, column) in store::crypt::SEALED {
-                tx.execute(&format!("UPDATE {table} SET {column} = dec({column})"), [])?;
-            }
-            store::crypt::use_key(&tx, Some(Arc::clone(&key)))?;
-            for (table, column) in store::crypt::SEALED {
-                tx.execute(&format!("UPDATE {table} SET {column} = enc({column})"), [])?;
-            }
-            tx.commit()?;
-            store::crypt::vacuum(&conn)?;
-        }
-        if let Some(keys) = keys {
-            vault::write_sealed(&keys_path, &key, &keys)?;
-        }
         vault::save(&self.config_dir, &file)?;
-        // Pictures sealed with the old key would no longer open.
-        self.clear_cache();
-        vault::set_media_key(Some(Arc::clone(&key)));
-        if let Ok(mut slot) = self.key.lock() {
-            *slot = Some(key);
-        }
         Ok(())
     }
 
@@ -890,6 +974,12 @@ impl Telegram {
     pub async fn forget_passcode(&self) -> Result<UiState, UiError> {
         let mut inner = self.inner.lock().await;
         self.space_purge()?;
+        // The forgotten key cannot recover a route. Require an explicit replacement.
+        let route = if proxy::present(&self.config_dir)? {
+            proxy::save(&self.config_dir, &ProxyConfig::blocked(), None)?;
+            ProxyConfig::blocked()
+        } else { ProxyConfig::default() };
+        *self.proxy.lock().unwrap_or_else(|e| e.into_inner()) = route;
         self.set_key(None);
         vault::set_media_key(None);
         self.disconnect(&mut inner).await;
@@ -901,6 +991,7 @@ impl Telegram {
             self.data_dir.join(DB_FILE),
             self.data_dir.join("oxigram.db-wal"),
             self.data_dir.join("oxigram.db-shm"),
+            self.config_dir.join(drafts::FILE),
             self.config_dir.join("config.json"),
         ] {
             vault::shred(&path);
@@ -1017,7 +1108,7 @@ mod tests {
         sign_in(&tg).await;
         assert!(tg.chat_passwords(7).await.unwrap().is_empty());
         assert_eq!(tg.set_chat_password(7, -3, "secret").await.unwrap_err().code, "PASSCODE_NONE");
-        tg.enable_passcode("1234").await.unwrap();
+        tg.enable_passcode("main-pass-1234").await.unwrap();
         sign_in(&tg).await;
         {
             let mut row = dialog("group");
@@ -1037,7 +1128,7 @@ mod tests {
         let mut snapshot = tg.space_read(7).await.unwrap();
         snapshot.chats.clear();
         tg.space_write(snapshot).await.unwrap();
-        assert!(tg.set_chat_password(7, -3, "1234").await.is_err());
+        assert!(tg.set_chat_password(7, -3, "main-pass-1234").await.is_err());
         tg.set_chat_password(7, -3, "secret").await.unwrap();
         assert_eq!(tg.chat_passwords(7).await.unwrap(), [-3]);
         assert!(previews().await.unwrap()[0].last_text.is_empty());
@@ -1048,7 +1139,7 @@ mod tests {
         let original = vault::load(&dir).unwrap();
         let mut damaged = original.clone();
         damaged.passes = u32::MAX;
-        assert!(matches!(vault::unlock(&damaged, "1234"), Err(vault::VaultError::Damaged)));
+        assert!(matches!(vault::unlock(&damaged, "main-pass-1234"), Err(vault::VaultError::Damaged)));
         damaged = original.clone();
         damaged.check.pop();
         vault::save(&dir, &damaged).unwrap();
@@ -1058,8 +1149,8 @@ mod tests {
         assert_eq!(vault::load(&dir).unwrap(), damaged);
         vault::save(&dir, &original).unwrap();
         assert_eq!(tg.set_chat_password(7, -3, "another").await.unwrap_err().code, "CHAT_PASSWORD_SET");
-        assert_eq!(tg.disable_passcode("1234").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
-        assert_eq!(tg.change_passcode("1234", "9876").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
+        assert_eq!(tg.disable_passcode("main-pass-1234").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
+        assert_eq!(tg.change_passcode("main-pass-1234", "different-9876").await.unwrap_err().code, "CHAT_PASSWORD_RESET_REQUIRED");
         assert_eq!(tg.clear_keys().await.err().unwrap().code, "CHAT_PASSWORD_RESET_REQUIRED");
         let history = || crate::chats::cached_history(&tg, -3, None, 1);
         assert_eq!(history().await.unwrap_err().code, "CHAT_LOCKED");
@@ -1073,7 +1164,7 @@ mod tests {
         tg.unlock_chat(7, -3, "secret").await.unwrap();
         tg.lock().await.unwrap();
         assert!(tg.unlock_chat(7, -3, "secret").await.is_err());
-        tg.unlock("1234").await.unwrap();
+        tg.unlock("main-pass-1234").await.unwrap();
         sign_in(&tg).await;
         assert_eq!(history().await.unwrap_err().code, "CHAT_LOCKED");
         for _ in 0..3 {
@@ -1083,7 +1174,7 @@ mod tests {
         assert_eq!(tg.unlock_chat(7, -3, "secret").await.unwrap_err().code, "PASSCODE_WAIT");
         tokio::time::sleep(Duration::from_secs(1)).await;
         tg.remove_chat_password(7, -3, "secret").await.unwrap();
-        assert_eq!(vault::load(&dir).unwrap().version, 1);
+        assert_eq!(vault::load(&dir).unwrap().version, 3);
         assert_eq!(previews().await.unwrap()[0].last_text, "last words");
         assert!(tg.chat_passwords(7).await.unwrap().is_empty());
         tg.lock().await.unwrap();
@@ -1113,11 +1204,11 @@ mod tests {
         assert_eq!(tg.space_write(s).await.unwrap_err().code, "SPACE_STALE");
         assert_eq!(tg.space_read(7).await.unwrap().chats[0].title, "private-title");
         assert_eq!(tg.space_code(7, "5678").await.unwrap_err().code, "PASSCODE_NONE");
-        assert_eq!(tg.enable_passcode("1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        assert_eq!(tg.enable_passcode("main-pass-1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
         let mut s = tg.space_read(7).await.unwrap();
         s.chats.clear();
         tg.space_write(s).await.unwrap();
-        tg.enable_passcode("1234").await.unwrap();
+        tg.enable_passcode("main-pass-1234").await.unwrap();
         {
             let mut inner = tg.inner.lock().await;
             tg.connect(&mut inner).unwrap().me = Some(Me {
@@ -1133,15 +1224,15 @@ mod tests {
         tg.space_write(s).await.unwrap();
         assert!(!tg.space_has_code());
         assert_eq!(tg.space_read(7).await.unwrap().chats[0].title, "private-title");
-        assert_eq!(tg.space_code(7,"1234").await.unwrap_err().code,"SPACE_SAME");
+        assert_eq!(tg.space_code(7,"main-pass-1234").await.unwrap_err().code,"SPACE_SAME");
         tg.space_code(7,"second-secret").await.unwrap();
         assert!(tg.space_has_code());
         let bytes = std::fs::read(dir.join("space.v1")).unwrap();
         for secret in ["private-title", "second-secret", "\"owner\":7"] {
             assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
         }
-        assert_eq!(tg.disable_passcode("1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
-        assert_eq!(tg.change_passcode("1234","5678").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        assert_eq!(tg.disable_passcode("main-pass-1234").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
+        assert_eq!(tg.change_passcode("main-pass-1234","different-5678").await.unwrap_err().code, "SPACE_RESET_REQUIRED");
         tg.lock().await.unwrap();
         drop(tg);
         let tg = Telegram::new(dir.clone(), dir.clone(), dir.join("cache"));
@@ -1180,10 +1271,13 @@ mod tests {
             assert_eq!(tg.unlock("bad").await.unwrap_err().code, "PASSCODE_WRONG");
             assert!(tg.space_unlock("bad").await.is_err());
         }
+        // Debug Argon2 for the secondary attempt can outlast the first cooldown.
+        assert_eq!(tg.failures.lock().unwrap().0, 3);
+        tg.failures.lock().unwrap().1 = Some(std::time::Instant::now());
         assert_eq!(tg.unlock("second-secret").await.unwrap_err().code, "PASSCODE_WAIT");
         assert!(tg.space_unlock("second-secret").await.is_err());
         *tg.failures.lock().unwrap() = (0, None);
-        tg.unlock("1234").await.unwrap();
+        tg.unlock("main-pass-1234").await.unwrap();
         {
             let mut inner = tg.inner.lock().await;
             tg.connect(&mut inner).unwrap().me = Some(Me {
@@ -1251,7 +1345,7 @@ mod tests {
         tg.lock().await.unwrap();
         assert_eq!(tg.unlock("second-secret").await.unwrap_err().code, "PASSCODE_WRONG");
         assert_eq!(tg.space_unlock("second-secret").await.unwrap_err().code, "SPACE_DAMAGED");
-        tg.unlock("1234").await.unwrap();
+        tg.unlock("main-pass-1234").await.unwrap();
         {
             let mut inner = tg.inner.lock().await;
             tg.connect(&mut inner).unwrap().me = Some(Me {
@@ -1282,6 +1376,123 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn proxy_survives_passcode_and_restart() {
+        let _turn = vault::MEDIA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("oxi-route-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = || Telegram::new(dir.clone(), dir.join("data"), dir.join("cache"));
+        let proxy = ProxyConfig { enabled: true, kind: "http".into(), host: "example.org".into(),
+            port: 80, username: "user".into(), password: "proxy-password".into(),
+            secret: "old-proxy-secret".into(), ..Default::default() };
+        let tg = start();
+        let phrases = dir.join("quick-phrases.dat");
+        let sample = b"v2:7\nHello\tHello!\n";
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&phrases, sample).unwrap();
+        tg.set_proxy(proxy.clone()).await.unwrap();
+        let contains = |needle: &[u8]| std::fs::read(dir.join("proxy.json")).unwrap()
+            .windows(needle.len()).any(|w| w == needle);
+        assert!(contains(b"proxy-password"));
+        tg.enable_passcode("route-pass-123").await.unwrap();
+        assert!(!contains(b"proxy-password") && !contains(b"old-proxy-secret"));
+        let encrypted = std::fs::read(&phrases).unwrap();
+        assert_ne!(encrypted, sample);
+        assert_eq!(vault::read_media(&phrases).unwrap(), sample);
+        tg.lock().await.unwrap();
+        assert!(tg.proxy().enabled && tg.proxy().password.is_empty());
+        drop(tg);
+        let tg = start();
+        assert!(tg.proxy().secret.is_empty());
+        tg.unlock("route-pass-123").await.unwrap();
+        assert_eq!(tg.proxy(), proxy);
+        tg.change_passcode("route-pass-123", "route-next-456").await.unwrap();
+        assert_eq!(std::fs::read(&phrases).unwrap(), encrypted);
+        tg.lock().await.unwrap();
+        tg.unlock("route-next-456").await.unwrap();
+        assert_eq!(tg.proxy(), proxy);
+        let mut changed = proxy.clone();
+        changed.enabled = false;
+        tg.set_proxy(changed.clone()).await.unwrap();
+        assert!(!contains(b"proxy-password"));
+        tg.lock().await.unwrap();
+        tg.unlock("route-next-456").await.unwrap();
+        assert_eq!(tg.proxy(), changed);
+        tg.save_drafts(&std::collections::HashMap::from([(7, "draft".to_owned())])).unwrap();
+        let staged = dir.join(drafts::FILE).with_extension("tmp");
+        std::fs::create_dir(&staged).unwrap();
+        assert!(tg.disable_passcode("route-next-456").await.is_err());
+        assert!(!contains(b"proxy-password"));
+        std::fs::remove_dir(staged).unwrap();
+        tg.unlock("route-next-456").await.unwrap();
+        tg.disable_passcode("route-next-456").await.unwrap();
+        assert_eq!(std::fs::read(&phrases).unwrap(), sample);
+        assert_eq!(start().proxy(), changed);
+        std::fs::create_dir(dir.join("proxy.tmp")).unwrap();
+        assert!(tg.set_proxy(proxy).await.is_err());
+        assert!(tg.proxy().enabled && tg.proxy().validate().is_err());
+        drop(tg);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn interrupted_passcode_conversion_recovers_locked() {
+        let _turn = vault::MEDIA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("oxi-convert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join(DB_FILE)).unwrap();
+        let keys = ApiKeys::parse(1, "0123456789abcdef0123456789abcdef").unwrap();
+        config::save_keys(&dir, &keys).unwrap();
+        let start = || Telegram::new(dir.clone(), data.clone(), dir.join("cache"));
+        let tg = start();
+        assert!(tg.enable_passcode("main-pass-1234").await.is_err());
+        assert!(tg.is_locked() && tg.passcode_on() && tg.key().is_none());
+        drop(tg);
+        std::fs::remove_dir(data.join(DB_FILE)).unwrap();
+        let tg = start();
+        tg.unlock("main-pass-1234").await.unwrap();
+        assert!(!dir.join("config.json").exists());
+        assert!(tg.inner.lock().await.keys.as_ref() == Some(&keys));
+        std::fs::create_dir(dir.join("config.json")).unwrap();
+        assert!(tg.disable_passcode("main-pass-1234").await.is_err());
+        assert!(tg.is_locked() && tg.passcode_on() && tg.key().is_none());
+        std::fs::remove_dir(dir.join("config.json")).unwrap();
+        tg.unlock("main-pass-1234").await.unwrap();
+        tg.disable_passcode("main-pass-1234").await.unwrap();
+        assert!(config::load_keys(&dir) == Some(keys));
+        drop(tg);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_passcode_change_is_atomic() {
+        let _turn = vault::MEDIA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("oxi-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (file, key) = vault::create("1234").unwrap();
+        vault::save(&dir, &file).unwrap();
+        let keys = ApiKeys::parse(1, "0123456789abcdef0123456789abcdef").unwrap();
+        let sealed = vault::seal(&key, &serde_json::to_vec(&keys).unwrap());
+        std::fs::write(dir.join(KEYS_SEALED), &sealed).unwrap();
+        let tg = Telegram::new(dir.clone(), dir.join("data"), dir.join("cache"));
+        tg.unlock("1234").await.unwrap();
+        std::fs::create_dir(dir.join("lock.tmp")).unwrap();
+        assert!(tg.change_passcode("1234", "other-pass-5678").await.is_err());
+        assert_eq!(vault::load(&dir).unwrap(), file);
+        assert_eq!(std::fs::read(dir.join(KEYS_SEALED)).unwrap(), sealed);
+        std::fs::remove_dir(dir.join("lock.tmp")).unwrap();
+        assert_eq!(tg.change_passcode("1234", "12345678 901").await.unwrap_err().code, "PASSCODE_SHORT");
+        tg.change_passcode("1234", "other-pass-5678").await.unwrap();
+        tg.lock().await.unwrap();
+        assert!(tg.unlock("1234").await.is_err());
+        tg.unlock("other-pass-5678").await.unwrap();
+        assert!(tg.inner.lock().await.keys.as_ref() == Some(&keys));
+        tg.lock().await.unwrap();
+        drop(tg);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The passcode seals and opens fields in the database file in place.
     #[tokio::test(flavor = "multi_thread")]
     async fn passcode_seals_and_restores_the_data() {
@@ -1303,7 +1514,14 @@ mod tests {
 
         // On: the fields are sealed in the file, media is removed.
         let telegram = Telegram::new(config_dir.clone(), data_dir.clone(), cache_dir.clone());
-        telegram.enable_passcode("1234").await.unwrap();
+        let drafts = config_dir.join("native-drafts.json");
+        let legacy = br#"{"-42":"secret draft"}"#;
+        std::fs::write(&drafts, legacy).unwrap();
+        assert!(telegram.enable_passcode("").await.is_err());
+        assert_eq!(std::fs::read(&drafts).unwrap(), legacy);
+        telegram.enable_passcode("main-pass-1234").await.unwrap();
+        let protected = std::fs::read(&drafts).unwrap();
+        assert!(!protected.windows(12).any(|w| w == b"secret draft"));
         assert!(data_dir.join(DB_FILE).exists());
         assert!(!file_has(&data_dir, b"very-secret-title"));
         assert!(!config_dir.join("config.json").exists());
@@ -1316,9 +1534,13 @@ mod tests {
         let telegram = Telegram::new(config_dir.clone(), data_dir.clone(), cache_dir.clone());
         assert!(telegram.is_locked());
         assert_eq!(telegram.set_proxy(Default::default()).await.unwrap_err().code, "LOCKED");
+        assert!(telegram.load_drafts().is_err());
+        assert!(telegram.save_drafts(&Default::default()).is_err());
+        assert_eq!(std::fs::read(&drafts).unwrap(), protected);
         assert!(matches!(telegram.state().await, Ok(UiState::Locked)));
         assert_eq!(telegram.unlock("0000").await.err().map(|e| e.code).as_deref(), Some("PASSCODE_WRONG"));
-        telegram.unlock("1234").await.unwrap();
+        telegram.unlock("main-pass-1234").await.unwrap();
+        assert_eq!(telegram.load_drafts().unwrap()[&-42], "secret draft");
         assert!(!telegram.is_locked());
         assert!(telegram.inner.lock().await.keys.as_ref() == Some(&keys));
         {
@@ -1328,9 +1550,31 @@ mod tests {
             assert_eq!(rows[0].last_text, "last words");
         }
 
+        // Force a staging failure: neither ciphertext nor credentials may change.
+        let before = std::fs::read(data_dir.join(DB_FILE)).unwrap();
+        let staged = config_dir.join("lock.tmp");
+        std::fs::create_dir(&staged).unwrap();
+        assert!(telegram.change_passcode("main-pass-1234", "other-pass-5678").await.is_err());
+        std::fs::remove_dir(staged).unwrap();
+        assert_eq!(std::fs::read(config_dir.join(KEYS_SEALED)).unwrap(), sealed_keys);
+        assert_eq!(std::fs::read(data_dir.join(DB_FILE)).unwrap(), before);
+        telegram.verify("main-pass-1234").await.unwrap();
+
         // A new passcode; the old one no longer opens, the data still reads.
-        telegram.change_passcode("1234", "abcd").await.unwrap();
-        assert!(telegram.verify("1234").await.is_err());
+        telegram.change_passcode("main-pass-1234", "other-pass-5678").await.unwrap();
+        assert!(telegram.verify("main-pass-1234").await.is_err());
+        assert_eq!(std::fs::read(data_dir.join(DB_FILE)).unwrap(), before);
+        assert_eq!(std::fs::read(config_dir.join(KEYS_SEALED)).unwrap(), sealed_keys);
+        telegram.lock().await.unwrap();
+        telegram.unlock("other-pass-5678").await.unwrap();
+        assert_eq!(std::fs::read(&drafts).unwrap(), protected);
+        let mut rows = telegram.load_drafts().unwrap();
+        rows.insert(17, "second draft".to_owned());
+        telegram.save_drafts(&rows).unwrap();
+        telegram.lock().await.unwrap();
+        assert!(telegram.load_drafts().is_err());
+        telegram.unlock("other-pass-5678").await.unwrap();
+        assert_eq!(telegram.load_drafts().unwrap(), rows);
         assert!(!file_has(&data_dir, b"very-secret-title"));
         {
             let (db, _) = telegram.open_session().unwrap();
@@ -1339,7 +1583,9 @@ mod tests {
         }
 
         // Off: the fields are plain again.
-        telegram.disable_passcode("abcd").await.unwrap();
+        telegram.disable_passcode("other-pass-5678").await.unwrap();
+        assert_eq!(telegram.load_drafts().unwrap(), rows);
+        assert_eq!(serde_json::from_slice::<std::collections::HashMap<i64, String>>(&std::fs::read(&drafts).unwrap()).unwrap(), rows);
         assert!(!vault::path(&config_dir).exists());
         assert!(config::load_keys(&config_dir) == Some(keys));
         let db = store::open(data_dir.join(DB_FILE)).unwrap();

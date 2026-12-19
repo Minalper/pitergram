@@ -1,10 +1,9 @@
 //! The local passcode ("Код-пароль"): the key that encrypts Oxigram's data
 //! on disk while a passcode is set.
 //!
-//! * The key is Argon2id(passcode, salt). `lock.json` keeps only the salt,
-//!   the Argon2 parameters and a sealed check block (v2 includes chat
-//!   password verifiers): no hash of the passcode, so the file offers nothing quicker
-//!   to test guesses against than Argon2 itself.
+//! * Main passcodes wrap a stable data key with Argon2id and a fresh salt.
+//!   v1/v2 derive the data key directly. The v3 check authenticates the
+//!   wrapper and chat registry together, including an empty registry.
 //! * Data is sealed with ChaCha20-Poly1305 (ring): a random 12-byte nonce,
 //!   then the ciphertext and its tag. A wrong key fails to open it.
 //! * Files are replaced atomically (written beside, then renamed).
@@ -20,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const FILE_NAME: &str = "lock.json";
 /// What the check block holds.
 const CHECK: &[u8] = b"oxigram passcode check v1";
+const WRAP: &[u8] = b"pitergram main data key v3:";
+const WRAPPED_LEN: usize = NONCE_LEN + WRAP.len() + 32 + 16;
 const CHAT_CHECK: &[u8] = b"pitergram chat passwords v1:";
 /// Argon2id: about 0.1 s on a fast desktop and 0.3-0.5 s on a weak laptop;
 /// 19 MiB while deriving (OWASP's figure), freed right after.
@@ -66,7 +67,7 @@ pub struct VaultFile {
     pub memory_kib: u32,
     pub passes: u32,
     pub lanes: u32,
-    /// Hex: nonce, then the sealed check text.
+    /// Hex: v3 wrapped data key if present, then the sealed check text.
     pub check: String,
 }
 
@@ -100,6 +101,12 @@ pub fn valid_passcode(passcode: &str) -> bool {
     passcode.chars().count() >= 4 && !passcode.chars().any(char::is_control)
 }
 
+/// Only for setting or changing the main passcode, never for unlocking.
+pub fn valid_main_passcode(passcode: &str) -> bool {
+    !passcode.chars().any(char::is_control)
+        && passcode.chars().filter(|c| !c.is_whitespace()).count() >= 12
+}
+
 fn derive(passcode: &str, salt: &[u8], memory_kib: u32, passes: u32, lanes: u32) -> Result<Key, VaultError> {
     let params = argon2::Params::new(memory_kib, passes, lanes, Some(32)).map_err(|_| VaultError::Damaged)?;
     let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
@@ -122,11 +129,15 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
 
 /// Seals `plain`: nonce, then ciphertext and tag.
 pub fn seal(key: &Key, plain: &[u8]) -> Vec<u8> {
+    seal_with_aad(key, plain, &[])
+}
+
+fn seal_with_aad(key: &Key, plain: &[u8], aad: &[u8]) -> Vec<u8> {
     let sealing = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key.0).expect("32-byte key"));
     let nonce = random::<NONCE_LEN>();
     let mut data = plain.to_vec();
     sealing
-        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut data)
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(aad), &mut data)
         .expect("sealing does not fail");
     let mut out = Vec::with_capacity(NONCE_LEN + data.len());
     out.extend_from_slice(&nonce);
@@ -136,21 +147,27 @@ pub fn seal(key: &Key, plain: &[u8]) -> Vec<u8> {
 
 /// Opens what `seal` made; `None` for a wrong key or damaged data.
 pub fn open(key: &Key, sealed: &[u8]) -> Option<Vec<u8>> {
+    open_with_aad(key, sealed, &[])
+}
+
+fn open_with_aad(key: &Key, sealed: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
     if sealed.len() < NONCE_LEN {
         return None;
     }
     let opening = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key.0).ok()?);
     let nonce = Nonce::try_assume_unique_for_key(&sealed[..NONCE_LEN]).ok()?;
     let mut data = sealed[NONCE_LEN..].to_vec();
-    let plain = opening.open_in_place(nonce, Aad::empty(), &mut data).ok()?;
-    Some(plain.to_vec())
+    let plain = opening.open_in_place(nonce, Aad::from(aad), &mut data).ok()?;
+    let len = plain.len();
+    data.truncate(len);
+    Some(data)
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     if text.len() % 2 != 0 {
         return None;
     }
@@ -172,21 +189,50 @@ pub fn create(passcode: &str) -> Result<(VaultFile, Key), VaultError> {
     Ok((file, key))
 }
 
+pub(crate) fn wrap_main(passcode: &str, key: &Key) -> Result<VaultFile, VaultError> {
+    let (mut file, wrapping) = create(passcode)?;
+    file.version = 3;
+    file.check = hex(&wrapping.wrap(key, WRAP));
+    file.set_chat_payload(key, None);
+    Ok(file)
+}
+
 /// The key for `passcode`, if it is the right one.
 pub fn unlock(file: &VaultFile, passcode: &str) -> Result<Key, VaultError> {
-    if file.version == 2 && !file.valid_chat_parameters() {
+    if file.version != 1 && (!matches!(file.version, 2 | 3) || !file.valid_chat_parameters()) {
         return Err(VaultError::Damaged);
     }
     let salt = unhex(&file.salt).ok_or(VaultError::Damaged)?;
     let key = derive(passcode, &salt, file.memory_kib, file.passes, file.lanes)?;
+    let key = if file.version == 3 {
+        let wrapped = file.wrapper()?;
+        key.unwrap_key(&unhex(wrapped).ok_or(VaultError::Damaged)?, WRAP)
+            .ok_or(VaultError::WrongPasscode)?
+    } else {
+        key
+    };
     file.check_payload(&key)?;
     Ok(key)
 }
 
 impl VaultFile {
+    fn wrapper(&self) -> Result<&str, VaultError> {
+        self.check.get(..WRAPPED_LEN * 2).ok_or(VaultError::Damaged)
+    }
+
     // Keep the registry inside the authenticated check block: a missing or
     // damaged registry must never be confused with an unprotected account.
     pub(crate) fn check_payload(&self, key: &Key) -> Result<Option<Vec<u8>>, VaultError> {
+        if self.version == 3 {
+            if !self.valid_chat_parameters() {
+                return Err(VaultError::Damaged);
+            }
+            let prefix = self.wrapper()?;
+            let sealed = unhex(&self.check[prefix.len()..]).ok_or(VaultError::Damaged)?;
+            let aad = [self.salt.as_bytes(), prefix.as_bytes()].concat();
+            let payload = open_with_aad(key, &sealed, &aad).ok_or(VaultError::Damaged)?;
+            return Ok((!payload.is_empty()).then_some(payload));
+        }
         let check = unhex(&self.check).ok_or(VaultError::Damaged)?;
         let text = open(key, &check).ok_or(VaultError::WrongPasscode)?;
         match self.version {
@@ -197,6 +243,12 @@ impl VaultFile {
     }
 
     pub(crate) fn set_chat_payload(&mut self, key: &Key, payload: Option<&[u8]>) {
+        if self.version == 3 {
+            self.check.truncate(WRAPPED_LEN * 2);
+            let aad = [self.salt.as_bytes(), self.check.as_bytes()].concat();
+            self.check.push_str(&hex(&seal_with_aad(key, payload.unwrap_or_default(), &aad)));
+            return;
+        }
         let (version, text) = match payload {
             Some(bytes) => (2, [CHAT_CHECK, bytes].concat()),
             None => (1, CHECK.to_vec()),
@@ -217,21 +269,44 @@ pub fn load(dir: &Path) -> Option<VaultFile> {
 pub fn save(dir: &Path, file: &VaultFile) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let raw = serde_json::to_vec_pretty(file).map_err(io::Error::other)?;
-    write_atomic(&path(dir), &raw)?;
-    crate::config::restrict_to_owner(&path(dir))
+    write_atomic(&path(dir), &raw)
 }
 
 /// Writes beside the target, then renames over it: never a half-written file.
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    use io::Write;
     let staged = path.with_extension("tmp");
-    fs::write(&staged, data)?;
-    fs::rename(&staged, path)
+    if staged == path {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // Never truncate a stale hard link. Writers hold the account lock.
+    match fs::remove_file(&staged) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => (),
+    }
+    let mut out = fs::File::create_new(&staged)?;
+    let result = (|| {
+        crate::config::restrict_to_owner(&staged)?;
+        out.write_all(data)?;
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&staged, path)?;
+        // Rename already committed: never report an ambiguous failure to callers.
+        #[cfg(unix)]
+        if let Some(parent) = path.parent() {
+            let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(staged);
+    }
+    result
 }
 
 /// Seals `plain` into `path`.
 pub fn write_sealed(path: &Path, key: &Key, plain: &[u8]) -> io::Result<()> {
-    write_atomic(path, &seal(key, plain))?;
-    crate::config::restrict_to_owner(path)
+    write_atomic(path, &seal(key, plain))
 }
 
 /// Opens a sealed file; `Ok(None)` when there is no such file.
@@ -268,6 +343,27 @@ pub fn seal_media(bytes: Vec<u8>) -> Vec<u8> {
         }
         None => bytes,
     }
+}
+
+/// Quick phrases use the media envelope, but unlike cache entries must survive transitions.
+pub(crate) fn convert_phrases(dir: &Path, key: &Key, protect: bool) -> io::Result<()> {
+    let path = dir.join("quick-phrases.dat");
+    let meta = match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    const MAX: u64 = 64 * 1024 * 1024;
+    if !meta.is_file() || meta.len() > MAX { return Err(io::ErrorKind::InvalidData.into()); }
+    let data = fs::read(&path)?;
+    if let Some(cipher) = data.strip_prefix(MEDIA_MAGIC) {
+        let plain = open(key, cipher).ok_or(io::ErrorKind::InvalidData)?;
+        if !protect { write_atomic(&path, &plain)?; }
+    } else if protect {
+        let sealed = [MEDIA_MAGIC.as_slice(), &seal(key, &data)].concat();
+        if sealed.len() as u64 > MAX { return Err(io::ErrorKind::InvalidData.into()); }
+        write_atomic(&path, &sealed)?;
+    }
+    Ok(())
 }
 
 /// Reads a cached picture, opening it when it is sealed.
@@ -361,6 +457,26 @@ mod tests {
         assert!(valid_passcode("1234"));
         assert!(valid_passcode("слово"));
         assert!(!valid_passcode("123"));
+        assert!(!valid_main_passcode("1234"));
+        assert!(!valid_main_passcode("12345678901 \u{2003}"));
+        assert!(!valid_main_passcode("123456789012\n"));
+        assert!(valid_main_passcode("абвгде жзийкл"));
+    }
+
+    #[test]
+    fn wrapped_registry_is_bound_to_the_wrapper() {
+        let (mut legacy, key) = create("1234").unwrap();
+        legacy.set_chat_payload(&key, Some(b"registry"));
+        let again = unlock(&legacy, "1234").unwrap();
+        assert_eq!(legacy.check_payload(&again).unwrap().unwrap(), b"registry");
+        let mut file = wrap_main("a different code", &again).unwrap();
+        file.set_chat_payload(&key, Some(b"registry"));
+        let again = unlock(&file, "a different code").unwrap();
+        assert_eq!(file.check_payload(&again).unwrap().unwrap(), b"registry");
+        file.check.truncate(WRAPPED_LEN * 2);
+        assert!(file.check_payload(&again).is_err());
+        file.check.push_str(&hex(&seal(&again, b"")));
+        assert!(file.check_payload(&again).is_err());
     }
 
     #[test]

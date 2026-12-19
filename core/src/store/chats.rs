@@ -162,7 +162,7 @@ pub fn active_keyboard(rows: &[MessageRow]) -> Option<(i32, &ReplyKeyboard, i32)
 /// Look past the visible history without decrypting message bodies.
 pub fn load_keyboard(conn: &Connection, peer: i64) -> rusqlite::Result<Option<(i32, ReplyKeyboard, i32)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, sender_id, dec(keyboard) FROM messages
+        "SELECT id, dec(sender_id), dec(keyboard) FROM messages
          WHERE peer_id = ?1 AND outgoing = 0 AND keyboard IS NOT NULL ORDER BY id DESC",
     )?;
     let mut rows = stmt.query([peer])?;
@@ -369,7 +369,7 @@ pub fn save_dialogs(conn: &mut Connection, start: usize, rows: &[DialogRow]) -> 
     }
     {
         let mut stmt = tx.prepare(
-            "INSERT OR REPLACE INTO dialogs VALUES (?1, ?2, ?3, enc(?4), enc(?5), ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            "INSERT OR REPLACE INTO dialogs VALUES (?1, ?2, ?3, enc(?4), enc(?5), enc(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )?;
         for (offset, row) in rows.iter().enumerate() {
             // A dialog that moved between pages must not linger at its old position.
@@ -425,7 +425,7 @@ pub fn set_reactions(
     reactions: &[Reaction],
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE messages SET reactions = ?3 WHERE peer_id = ?1 AND id = ?2",
+        "UPDATE messages SET reactions = enc(?3) WHERE peer_id = ?1 AND id = ?2",
         params![peer_id, id, encode_reactions(reactions)],
     )?;
     Ok(())
@@ -490,7 +490,7 @@ pub fn set_read_outbox(conn: &Connection, peer_id: i64, max_id: i32) -> rusqlite
 
 pub fn load_dialogs(conn: &Connection) -> rusqlite::Result<Vec<DialogRow>> {
     let mut stmt = conn.prepare(
-        "SELECT peer_id, kind, dec(title), dec(last_text), last_date, last_outgoing, unread, pinned, archived, photo_id,
+        "SELECT peer_id, kind, dec(title), dec(last_text), dec(last_date), last_outgoing, unread, pinned, archived, photo_id,
                 read_outbox, unread_reactions, last_id, muted, contact, bot
          FROM dialogs ORDER BY position",
     )?;
@@ -555,7 +555,7 @@ pub fn save_messages(conn: &mut Connection, rows: &[MessageRow]) -> rusqlite::Re
     {
         let mut stmt = tx.prepare(
             "INSERT OR REPLACE INTO messages
-             VALUES (?1, ?2, ?3, enc(?4), ?5, enc(?6), ?7, ?8, ?9, ?10, ?11, enc(?12), ?13, ?14, ?15, ?16, ?17, enc(?18), enc(?19), ?20, ?21, enc(?22))",
+             VALUES (?1, ?2, enc(?3), enc(?4), enc(?5), enc(?6), ?7, ?8, ?9, ?10, ?11, enc(?12), ?13, ?14, ?15, enc(?16), ?17, enc(?18), enc(?19), ?20, ?21, enc(?22))",
         )?;
         for row in rows {
             stmt.execute(params![
@@ -650,8 +650,8 @@ pub fn load_messages(
     limit: usize,
 ) -> rusqlite::Result<Vec<MessageRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, peer_id, sender_id, dec(sender_name), date, dec(text), kind, outgoing, edited,
-                image_w, image_h, dec(file_name), file_size, playable, grouped_id, reactions, reply_to_id, dec(entities), dec(web), duration, comments, dec(keyboard)
+        "SELECT id, peer_id, dec(sender_id), dec(sender_name), dec(date), dec(text), kind, outgoing, edited,
+                image_w, image_h, dec(file_name), file_size, playable, grouped_id, dec(reactions), reply_to_id, dec(entities), dec(web), duration, comments, dec(keyboard)
          FROM messages WHERE peer_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3",
     )?;
     stmt.query_map(
@@ -838,6 +838,31 @@ mod tests {
         assert_eq!(read(&conn), row);
     }
     #[test]
+    fn sealed_metadata_survives_legacy_migration_edits_and_disable() {
+        let db = store::open(":memory:").unwrap();
+        let mut conn = db.lock().unwrap();
+        let mut row = message(42);
+        row.reactions.push(Reaction { emoji: "🥔".into(), count: 1, mine: true });
+        save_messages(&mut conn, &[row.clone()]).unwrap();
+        let key = std::sync::Arc::new(crate::vault::Key::random());
+        store::crypt::use_key(&conn, Some(key)).unwrap();
+        store::crypt::convert(&mut conn, true).unwrap();
+        for action in 0..3 {
+            match action {
+                1 => save_messages(&mut conn, &[row.clone()]).unwrap(),
+                2 => set_reactions(&conn, 7, 42, &row.reactions).unwrap(),
+                _ => (),
+            }
+            assert!(conn.query_row("SELECT typeof(sender_id)='blob' AND typeof(date)='blob'
+                AND typeof(reactions)='blob' FROM messages", [], |r| r.get::<_, bool>(0)).unwrap());
+            assert_eq!(load_messages(&conn, 7, None, 1).unwrap(), [row.clone()]);
+        }
+        store::crypt::convert(&mut conn, false).unwrap();
+        store::crypt::use_key(&conn, None).unwrap();
+        assert_eq!(load_messages(&conn, 7, None, 1).unwrap(), [row]);
+    }
+
+    #[test]
     fn keyboard_cache_keeps_hide_and_unsupported_keys() {
         let db = store::open(":memory:").unwrap();
         let mut conn = db.lock().unwrap();
@@ -854,7 +879,8 @@ mod tests {
         store::crypt::convert(&mut conn, true).unwrap();
         assert_eq!(load_messages(&conn, 7, None, 2).unwrap(), rows);
         store::crypt::use_key(&conn, None).unwrap();
-        assert!(load_messages(&conn, 7, None, 2).unwrap().iter().all(|m| m.keyboard.is_none()));
+        // Locked connections cannot decode the required date or keyboard.
+        assert!(load_messages(&conn, 7, None, 2).is_err());
     }
 
     #[test]

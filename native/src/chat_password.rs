@@ -162,6 +162,7 @@ pub fn wire(window: &AppWindow) {
                         "CHAT_PASSWORD_SAME" => {
                             tr!("Choose a password different from your main passcode.")
                         }
+                        "PASSCODE_SHORT" => tr!("At least 4 characters are needed"),
                         "PASSCODE_UPGRADE" => tr!("Change your main passcode first."),
                         "SPACE_RESET_REQUIRED" => tr!("Remove this chat from Hidden potato first."),
                         "PASSCODE_NONE" => tr!("Turn on the main passcode in Settings first."),

@@ -1,26 +1,16 @@
-# Security Policy
+# Безопасность Pitergram
 
-## Supported Versions
+Исправления выходят для последней стабильной версии [Minalper/pitergram](https://github.com/Minalper/pitergram/releases/latest) для Windows x64 и macOS.
 
-Security fixes are released for the latest minor version of Oxigram:
+## Как сообщить об уязвимости
 
-| Version | Supported |
-| ------- | --------- |
-| 0.4.x   | Yes       |
-| < 0.4.0 | No        |
+Откройте [приватную форму GitHub для Pitergram](https://github.com/Minalper/pitergram/security/advisories/new). Проверьте, что адресат — **Minalper/pitergram**. Для отправки войдите в GitHub. Не публикуйте детали в комментариях, Issues или обсуждениях. Не направляйте отчёты об этом форке в Oxigram.
 
-## Reporting a Vulnerability
+Укажите версию, ОС, архитектуру, условия воспроизведения на тестовом аккаунте и последствия. Не прикладывайте сессии, коды, пароли, ключи API, `lock.json`, базы чатов, настройки прокси и личную переписку.
 
-If you discover a security vulnerability in Oxigram (for example, issues in local credential storage, URL/link handling, media decoding, or session safety), **please do not report it via a public GitHub issue**.
+## Границы защиты
 
-Instead, please report it privately using GitHub Private Vulnerability Reporting:
-
-- Go to **Security → Advisories → Report a vulnerability**:
-  <https://github.com/Timon2306/oxigram/security/advisories/new>
-
-Please include as much detail as possible:
-- Affected version and OS/architecture
-- Steps to reproduce or proof of concept
-- Potential impact and suggested mitigation, if known
-
-We will review reports promptly, work on a fix, and coordinate disclosure once a patched release is available.
+- Основной пароль защищает локальные данные, а не сетевую переписку сквозным шифрованием. Используйте длинный уникальный пароль и шифрование диска. Смена пароля не делает старые копии профиля безопасными: старый файл ключа и старый пароль могут раскрыть тот же ключ данных.
+- В SQLite остаются видимыми ID диалогов, справочник пользователей, номера сообщений, признаки и счётчики. Зашифрованный `sender_id` в сообщении не скрывает сам факт присутствия пользователя в справочнике.
+- Без основного пароля настройки прокси и черновики не зашифрованы приложением. Удаление файла не гарантирует стирание его резервных копий.
+- SHA-256 из того же релиза проверяет целостность, но не авторство. Не устанавливайте файлы, если сомневаетесь в источнике. Подпись ad hoc на macOS не подтверждает личность издателя.

@@ -338,7 +338,6 @@ fn main() {
     };
     let _ = ACCOUNT.set(slot);
     settings::set_dir(config.clone());
-    drafts::load();
     let _ = TELEGRAM.set(Telegram::new(config, data, media));
     // Two workers are plenty for one connection and a few downloads.
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -467,7 +466,7 @@ fn main() {
             menus::toast(tr!("Finish calls and transfers before switching accounts."));
             return;
         }
-        if window.get_bar_mode() == "edit" || !drafts::prepare_switch() {
+        if window.get_bar_mode() == "edit" || !drafts::flush() {
             menus::toast(tr!(
                 "Save or clear unsaved drafts and edits before switching."
             ));
@@ -675,6 +674,7 @@ fn main() {
         }
     }
     slint::run_event_loop_until_quit().expect("event loop");
+    drafts::flush();
 }
 
 /// After the language changed: rebuilds what Rust wrote into the window.
@@ -853,7 +853,14 @@ fn show_state(result: Result<UiState, UiError>) {
     let state = match result {
         Ok(state) => state,
         Err(err) => {
-            ui.set_error(format::error(&err).into());
+            // A failed route after main unlock must not strand the proxy editor behind the lock.
+            if ui.get_stage() == "locked" && !tg().is_locked() && tg().proxy().enabled {
+                ui.set_stage("loading".into());
+                proxy::show_summary(&ui);
+            }
+            ui.set_error(if err.code.starts_with("PROXY_") && !tg().proxy().active() {
+                tr!("Invalid proxy settings").into()
+            } else { format::error(&err).into() });
             let code = err.code.as_str();
             ui.set_keys_rejected(code == "API_ID_INVALID" || code == "API_ID_PUBLISHED_FLOOD");
             // The backend dropped the pending step: resync with it.
@@ -935,6 +942,7 @@ fn show_loaded(state: UiState) {
                 tg().ui.attach(Box::new(WindowSink(with_app(|a| a.dialogs_epoch).unwrap())));
                 load_dialogs();
                 folders::start(me.id);
+                drafts::load();
                 phrases::load(&ui, me.id);
                 space::start(me.id);
             }
@@ -950,6 +958,7 @@ fn show_loaded(state: UiState) {
         }
         ui.set_accounts_open(false);
     }
+    proxy::show_summary(&ui);
     ui.set_stage(stage.into());
 }
 
@@ -960,6 +969,7 @@ fn wire_main(ui: &AppWindow) {
     {
         ui.on_voice_tick(|id| call_panel::update(id.parse().unwrap_or_default(), false));
         ui.on_voice_dial(|| {
+            if !tg().proxy().allows_calls() { return; }
             if let Some(user) = with_app(|app| app.chat).flatten() {
                 run(oxigram_core::calls::dial(tg(), user), |result| {
                     if let Err(e) = result {
@@ -970,6 +980,7 @@ fn wire_main(ui: &AppWindow) {
         });
         ui.on_voice_action(|id, answer| {
             if let Ok(id) = id.parse::<i64>() {
+                if answer && !tg().proxy().allows_calls() { return; }
                 let sent = if answer {
                     tg().ui.answer_call(id)
                 } else {
@@ -2429,6 +2440,7 @@ impl App {
                     failure,
                 } => {
                     if let Some(ui) = self.ui.upgrade() {
+                        if id != 0 && !tg().proxy().allows_calls() { continue; }
                         if incoming || ui.get_voice_incoming() {
                             call_panel::ring(incoming && !chat_password::protected(user));
                         }

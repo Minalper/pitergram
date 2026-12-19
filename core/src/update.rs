@@ -1,6 +1,6 @@
 //! Update check: one request to GitHub's "latest release" (published, not
 //! drafts or pre-releases), and, when asked, the download of this system's
-//! installer, checked against the release's SHA256SUMS.txt.
+//! installer, checked against an Ed25519-signed SHA256SUMS.txt.
 //!
 //! Nothing else is sent: no telemetry, no identifiers, the User-Agent is
 //! "Pitergram/<version>". The request goes through the user's proxy when one
@@ -22,6 +22,24 @@ use crate::proxy::ProxyConfig;
 
 const LATEST: &str = "https://api.github.com/repos/Minalper/pitergram/releases/latest";
 const SUMS: &str = "SHA256SUMS.txt";
+
+// Public key in hex, pinned at build time. Never trust a key from a release.
+fn signing_key() -> Option<[u8; 32]> {
+    crate::vault::unhex(option_env!("PITERGRAM_UPDATE_PUBLIC_KEY")?)?.try_into().ok()
+}
+
+pub fn signed_updates_enabled() -> bool {
+    signing_key().is_some()
+}
+
+fn signature_error() -> UiError {
+    UiError::new("UPDATE_SIGNATURE", "No trusted release signature")
+}
+
+fn verify_signature(key: &[u8], manifest: &[u8], signature: &[u8]) -> Result<(), UiError> {
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(manifest, signature).map_err(|_| signature_error())
+}
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// GitHub sends assets through one or two redirects.
 const MAX_REDIRECTS: usize = 5;
@@ -51,7 +69,6 @@ pub struct Asset {
 #[derive(Deserialize)]
 struct RawRelease {
     tag_name: String,
-    html_url: String,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -126,8 +143,8 @@ fn release_from(raw: RawRelease, platform: Option<(&str, &str)>) -> Option<Relea
     });
     let sums = raw.assets.iter().find(|a| a.name == SUMS).map(|a| a.browser_download_url.clone());
     Some(Release {
+        page: format!("https://github.com/Minalper/pitergram/releases/tag/v{version}"),
         version,
-        page: raw.html_url,
         asset,
         sums,
     })
@@ -153,15 +170,28 @@ pub async fn download(
 ) -> Result<PathBuf, UiError> {
     let asset = release.asset.as_ref().ok_or_else(|| UiError::new("UPDATE_NO_ASSET", "no installer for this system"))?;
     let sums_url = release.sums.as_ref().ok_or_else(|| UiError::new("UPDATE_NO_SUMS", "the release has no SHA256SUMS.txt"))?;
-    let sums = String::from_utf8_lossy(&get_small(proxy, sums_url).await?).into_owned();
-    let expected = expected_sum(&sums, &asset.name)
+    let key = signing_key().ok_or_else(signature_error)?;
+    let base = format!("https://github.com/Minalper/pitergram/releases/download/v{}", release.version);
+    let (prefix, suffix) = platform().ok_or_else(signature_error)?;
+    if !is_newer(&release.version, env!("CARGO_PKG_VERSION"))
+        || asset.name != format!("{prefix}{}{suffix}", release.version)
+        || asset.url != format!("{base}/{}", asset.name)
+        || sums_url != &format!("{base}/{SUMS}")
+    {
+        return Err(signature_error());
+    }
+    let signature = get_small(proxy, &format!("{sums_url}.sig")).await.map_err(|_| signature_error())?;
+    let manifest = get_small(proxy, sums_url).await?;
+    verify_signature(&key, &manifest, &signature)?;
+    let sums = std::str::from_utf8(&manifest).map_err(|_| signature_error())?;
+    let expected = expected_sum(sums, &asset.name)
         .ok_or_else(|| UiError::new("UPDATE_NO_SUMS", "no checksum for this file"))?;
 
     std::fs::create_dir_all(dir)?;
     // Only the file name of the asset, never a path from the server.
     let name = Path::new(&asset.name).file_name().ok_or_else(|| UiError::new("UPDATE_FAILED", "bad file name"))?;
     let path = dir.join(name);
-    let partial = dir.join(format!("{}.part", name.to_string_lossy()));
+    let partial = dir.join(format!("{}.{}.part", name.to_string_lossy(), hex(&crate::vault::random::<16>())));
     let result = async {
         let digest = get_to(proxy, &asset.url, &partial, &progress).await?;
         if !hex(&digest).eq_ignore_ascii_case(&expected) {
@@ -381,7 +411,7 @@ async fn get_small(proxy: &ProxyConfig, url: &str) -> Result<Vec<u8>, UiError> {
 async fn get_to(proxy: &ProxyConfig, url: &str, path: &Path, progress: &impl Fn(u64)) -> Result<Vec<u8>, UiError> {
     use std::io::Write;
     let (stream, length, chunked) = open(proxy, url).await?;
-    let mut file = std::fs::File::create(path)?;
+    let mut file = std::fs::File::create_new(path)?;
     let mut hasher = ring::digest::Context::new(&ring::digest::SHA256);
     let mut total = 0u64;
     read_body(stream, length, chunked, |piece| {
@@ -435,7 +465,6 @@ mod tests {
     fn picks_the_installer_and_sums() {
         let raw = RawRelease {
             tag_name: "v0.3.1".into(),
-            html_url: "https://github.com/x/releases/tag/v0.3.1".into(),
             draft: false,
             prerelease: false,
             assets: vec![
@@ -446,6 +475,7 @@ mod tests {
         };
         let release = release_from(raw, Some(("pitergram-windows-x64-", "-setup.exe"))).unwrap();
         assert_eq!(release.version, "0.3.1");
+        assert_eq!(release.page, "https://github.com/Minalper/pitergram/releases/tag/v0.3.1");
         assert_eq!(release.asset.unwrap().url, "https://a/x64");
         assert_eq!(release.sums.as_deref(), Some("https://a/sums"));
     }
@@ -454,7 +484,7 @@ mod tests {
     fn only_the_tagged_universal_dmg_is_offered() {
         let dmg = "pitergram-macos-universal-0.7.1.dmg";
         let raw = RawRelease {
-            tag_name: "v0.7.1".into(), html_url: String::new(), draft: false, prerelease: false,
+            tag_name: "v0.7.1".into(), draft: false, prerelease: false,
             assets: ["pitergram-macos-universal-0.7.0.dmg", "pitergram-macos-universal-../other.dmg",
                      "pitergram-macos-arm64-0.7.1.dmg", dmg, SUMS].into_iter().map(|name| RawAsset {
                 name: name.into(), browser_download_url: format!("https://github.com/Minalper/pitergram/releases/download/v0.7.1/{name}"), size: 1,
@@ -467,8 +497,22 @@ mod tests {
 
     #[test]
     fn prereleases_are_not_offered() {
-        let raw = RawRelease { tag_name: "v9.0.0".into(), html_url: String::new(), draft: false, prerelease: true, assets: vec![] };
+        let raw = RawRelease { tag_name: "v9.0.0".into(), draft: false, prerelease: true, assets: vec![] };
         assert_eq!(release_from(raw, None), None);
+    }
+
+    #[test]
+    fn detached_signature_is_required_and_covers_every_byte() {
+        // RFC 8032 section 7.1, test 2 (public data only).
+        let key = crate::vault::unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
+        let sig = crate::vault::unhex(concat!(
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da",
+            "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+        )).unwrap();
+        assert!(verify_signature(&key, b"r", &sig).is_ok());
+        assert!(verify_signature(&key, b"r\n", &sig).is_err());
+        assert!(verify_signature(&key, b"r", &[]).is_err());
+        assert!(verify_signature(&[], b"r", &sig).is_err());
     }
 
     #[test]

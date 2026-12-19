@@ -12,7 +12,7 @@ pub fn wire(window: &AppWindow) {
         let Some(ui) = unlocked() else { return };
         ui.set_proxy_epoch(ui.get_proxy_epoch().wrapping_add(1));
         let config = tg().proxy();
-        ui.set_proxy_enabled(config.enabled || config.host.is_empty());
+        ui.set_proxy_enabled(config.enabled || config.kind.is_empty());
         ui.set_proxy_kind(if config.kind.is_empty() { "socks5".into() } else { config.kind.clone().into() });
         ui.set_proxy_host(config.host.clone().into());
         ui.set_proxy_port(if config.port == 0 { SharedString::new() } else { config.port.to_string().into() });
@@ -24,7 +24,9 @@ pub fn wire(window: &AppWindow) {
             "http" | "mtproto" => previous.as_str().into(),
             _ => "socks5".into(),
         });
-        ui.set_proxy_status(SharedString::new());
+        ui.set_proxy_status(if config.enabled && !config.active() {
+            tr!("Invalid proxy settings. Direct connection blocked.").into()
+        } else { SharedString::new() });
         ui.set_proxy_status_ok(false);
         ui.set_proxy_busy(false);
         ui.set_proxy_open(true);
@@ -60,7 +62,11 @@ pub fn wire(window: &AppWindow) {
         }
         window.set_proxy_busy(true);
         run(async move { tg().set_proxy(config).await }, move |result| {
-            let Some(ui) = current(epoch) else { return };
+            let Some(ui) = unlocked() else { return };
+            if ui.get_proxy_epoch() != epoch {
+                show_summary(&ui);
+                return;
+            }
             ui.set_proxy_busy(false);
             match result {
                 Ok(()) => {
@@ -72,6 +78,8 @@ pub fn wire(window: &AppWindow) {
                 }
                 Err(err) => {
                     ui.set_proxy_status_ok(false);
+                    show_summary(&ui);
+                    if !ui.get_proxy_open() { crate::menus::toast(format::error(&err)); }
                     ui.set_proxy_status(format::error(&err).into());
                 }
             }
@@ -90,6 +98,8 @@ fn current(epoch: i32) -> Option<AppWindow> {
 
 pub fn clear(ui: &AppWindow) {
     ui.set_proxy_open(false);
+    ui.set_proxy_summary(Default::default());
+    ui.set_proxy_blocks_calls(true);
     ui.set_proxy_busy(false);
     ui.set_proxy_host(Default::default());
     ui.set_proxy_port(Default::default());
@@ -102,6 +112,11 @@ pub fn clear(ui: &AppWindow) {
 /// "Off" or "SOCKS5 · host:port" in the settings.
 pub fn show_summary(ui: &AppWindow) {
     let config = tg().proxy();
+    ui.set_proxy_blocks_calls(!config.allows_calls());
+    if tg().is_locked() {
+        ui.set_proxy_summary(Default::default());
+        return;
+    }
     let text = if config.active() && config.is_websocket() {
         tr!("Bypass blocking (WebSocket)")
     } else if config.active() {

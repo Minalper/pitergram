@@ -32,6 +32,7 @@ pub fn wire(window: &AppWindow) {
             }
         });
     });
+    window.set_update_trusted(update::signed_updates_enabled() && crate::portable_home().is_none());
     window.on_update_check(|| check(true));
     window.on_update_install(install);
     window.on_update_notes(|| {
@@ -133,6 +134,10 @@ fn install() {
             return;
         }
     }
+    if !update::signed_updates_enabled() {
+        status(&tr!("Automatic installation disabled: no trusted signing key."));
+        return;
+    }
     // Portable users must replace the files beside their existing profile.
     if crate::portable_home().is_some() {
         crate::links::open_url(&release.page);
@@ -196,6 +201,9 @@ fn download(release: Release) {
             ui.set_update_busy(false);
             match result {
                 Ok(path) => hand_over(&path),
+                Err(err) if err.code == "UPDATE_SIGNATURE" => {
+                    ui.set_update_status(tr!("Missing or invalid update signature. Installation cancelled.").into())
+                }
                 Err(err) if err.code == "UPDATE_CHECKSUM" => {
                     ui.set_update_status(tr!("The file is damaged (checksum mismatch), the update was cancelled").into())
                 }

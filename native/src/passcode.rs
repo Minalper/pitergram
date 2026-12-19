@@ -77,14 +77,17 @@ pub fn wire(window: &AppWindow) {
             status(&tr!("The codes do not match"));
             return;
         }
-        if !oxigram_core::vault::valid_passcode(&first) {
-            status(&tr!("At least 4 characters are needed"));
+        if !oxigram_core::vault::valid_main_passcode(&first) {
+            status(&tr!("Use at least 12 non-space characters"));
+            return;
+        }
+        if !crate::drafts::flush() {
+            status(&tr!("Could not save"));
             return;
         }
         busy(true, &tr!("Encrypting…"));
         run(async move { tg().enable_passcode(&first).await }, |result| {
-            done(result, &tr!("Passcode turned on. The data on disk is encrypted."));
-            crate::drafts::forget_file();
+            done(result, &tr!("Main passcode enabled."));
         });
     });
     window.on_passcode_change(|old, first, second| {
@@ -96,10 +99,13 @@ pub fn wire(window: &AppWindow) {
         run(async move { tg().change_passcode(&old, &first).await }, |result| done(result, &tr!("Passcode changed")));
     });
     window.on_passcode_disable(|passcode| {
+        if !crate::drafts::flush() {
+            status(&tr!("Could not save"));
+            return;
+        }
         busy(true, &tr!("Decrypting…"));
         run(async move { tg().disable_passcode(&passcode).await }, |result| {
             done(result, &tr!("Passcode turned off"));
-            crate::drafts::save_now();
         });
     });
     window.on_cycle_auto_lock(|| {
@@ -143,9 +149,12 @@ fn done(result: Result<(), oxigram_core::error::UiError>, ok: &str) {
     ui.set_passcode_busy(false);
     match result {
         Ok(()) => {
-            crate::phrases::rekey(&ui);
             ui.set_passcode_status(ok.into());
             refresh(&ui);
+        }
+        Err(err) if tg().is_locked() && ui.get_stage() == "ready" => {
+            crate::show_state(Ok(oxigram_core::tg::UiState::Locked));
+            ui.set_error(unlock_error(&err).into());
         }
         Err(err) => ui.set_passcode_status(unlock_error(&err).into()),
     }
@@ -160,7 +169,7 @@ pub(crate) fn unlock_error(err: &oxigram_core::error::UiError) -> String {
             "Too many wrong attempts. Wait {} s",
             err.wait_seconds.unwrap_or(1)
         ),
-        "PASSCODE_SHORT" => tr!("At least 4 characters are needed"),
+        "PASSCODE_SHORT" => tr!("Use at least 12 non-space characters"),
         "CHAT_PASSWORD_DAMAGED" | "PASSCODE_DAMAGED" => tr!("The encrypted data is damaged"),
         _ => format::error(err),
     }
@@ -180,6 +189,9 @@ pub fn lock_now() {
     }
     if tg().is_locked() {
         return;
+    }
+    if !crate::drafts::flush() {
+        crate::menus::toast(tr!("Could not save"));
     }
     // What was decrypted goes from the window first.
     crate::forget_view();

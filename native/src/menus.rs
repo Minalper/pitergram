@@ -397,7 +397,6 @@ pub(crate) fn session_lost(code: &str) -> bool {
 pub(crate) fn signed_out(state: oxigram_core::tg::UiState) {
     // Chats, messages, pictures, search, profile, viewer, drafts.
     crate::forget_view();
-    crate::drafts::clear();
     with_app(|app| {
         app.me_id = 0;
         app.me_photo_id = None;
