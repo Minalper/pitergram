@@ -1,0 +1,92 @@
+name: Pitergram 0.9.0 · Test Windows and macOS
+on:
+  push:
+    branches: ['test-0.9.0']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check release version
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("native/Cargo.toml", "rb"))["package"]["version"])')
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Test Windows release
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! cargo test --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native -- --test-threads=1 2>&1 | tee tests.log; then
+            grep -E '(^error|FAILED|panicked at|^  (left|right):|^assertion)' tests.log | cut -c1-300 | while read -r msg; do echo "::error::${msg//%/%25}"; done
+            exit 1
+          fi
+      - run: cargo build --release --locked --no-default-features --features oxigram-native/plugins -p oxigram-native
+      - name: Package installer and portable ZIP
+        run: |
+          $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+          Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
+          python packaging/windows.py target/release/oxigram-native.exe ntg.zip
+      - name: Verify Windows installer upgrade from 0.8.1
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.8.1.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.8.1/pitergram-windows-x64-0.8.1-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'c4cce57ffa1f6ecee3d7f36455390002101e56586a39ae1ced4e02839c01673f') { throw 'Unexpected baseline installer' }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
+          $exe = Join-Path $dir 'Pitergram.exe'
+          $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
+          foreach ($setup in @($old, $new)) {
+            $proc = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+            if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
+          }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'target/release/oxigram-native.exe').Hash) { throw 'Installed binary mismatch' }
+          if ((Test-Path "$dir\portable") -or !(Test-Path "$dir\ntgcalls.dll")) { throw 'Invalid installation' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: target/pitergram/*
+          if-no-files-found: error
+          retention-days: 5
+  universal:
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install both Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup override set stable
+      - name: Test on macOS
+        run: cargo test --locked --release --no-default-features --features oxigram-native/plugins -p oxigram-core -p oxigram-native --target "$(rustc -vV | awk '/^host:/ {print $2}')" -- --test-threads=1
+      - name: Build Apple Silicon and Intel
+        run: cargo build --locked --release --no-default-features --features oxigram-native/plugins -p oxigram-native --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Package, verify both slices and launch from DMG
+        run: bash packaging/macos.sh
+      - name: Upload test DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-dist
+          path: target/mac-dist/*
+          if-no-files-found: error
+          retention-days: 5
