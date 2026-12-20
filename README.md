@@ -2,9 +2,17 @@
 <h1 align="center">Pitergram</h1>
 <p align="center"><a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/Developed%20with-Hermes%20Agent-238636" alt="Developed with Hermes Agent"></a></p>
 <p align="center">Для тех, кто хочет читать мемы, пока компьютер занят чем-нибудь ещё. 🥔<br>Неофициальный Telegram для Windows x64 и macOS на Rust и Slint.<br>Форк <a href="https://github.com/Timon2306/oxigram">Oxigram</a> от Timon2306.</p>
-<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.8.1-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.8.1.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
+<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.9.0-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.9.0.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
 
 [Сообщить о баге](https://github.com/Minalper/pitergram/issues/new?template=bug_report.yml) · [Приватно сообщить об уязвимости](https://github.com/Minalper/pitergram/security/advisories/new)
+
+## Pitergram 0.9.0 · Чёткая картошка 🥔
+
+- **Звонки.** Пока ждёшь ответа, играет музыка. Слышишь её только ты. В «Настройки → Уведомления» можно отключить музыку дозвона и выбрать, послушать или сбросить входящий рингтон (MP3/WAV до 8 МБ). Копия рингтона хранится на устройстве без шифрования.
+- **Создать группу.** В меню можно создать частную супергруппу, а затем пригласить участников через управление группой.
+- **Каналы.** В управлении появились подписчики и администраторы, публичная ссылка, подписи и профили авторов, защита от сохранения и привязка группы обсуждения. Набор действий зависит от прав. Не все настройки официального Telegram доступны.
+- **Аватарки.** Для групп и каналов можно выбрать JPEG или PNG до 8 МБ и 8 мегапикселей, заменить фото или удалить его с подтверждением.
+- **Звук на Mac.** Исправлен выбор устройств CoreAudio без номера в списке. Голосовые звонки экспериментальные: Windows x64 и Apple Silicon с macOS 14+. При активном прокси звонки отключены. Нового шумоподавления в этой версии нет.
 
 ## Pitergram 0.8.1 · Защищеная картошка 🥔
 
