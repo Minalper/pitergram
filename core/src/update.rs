@@ -25,7 +25,7 @@ const SUMS: &str = "SHA256SUMS.txt";
 
 // Public key in hex, pinned at build time. Never trust a key from a release.
 fn signing_key() -> Option<[u8; 32]> {
-    crate::vault::unhex(option_env!("PITERGRAM_UPDATE_PUBLIC_KEY")?)?.try_into().ok()
+    crate::vault::unhex(include_str!("updates.pub").trim())?.try_into().ok()
 }
 
 pub fn signed_updates_enabled() -> bool {
@@ -190,15 +190,20 @@ pub async fn download(
     std::fs::create_dir_all(dir)?;
     // Only the file name of the asset, never a path from the server.
     let name = Path::new(&asset.name).file_name().ok_or_else(|| UiError::new("UPDATE_FAILED", "bad file name"))?;
-    let path = dir.join(name);
-    let partial = dir.join(format!("{}.{}.part", name.to_string_lossy(), hex(&crate::vault::random::<16>())));
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        folder.mode(0o700);
+    }
+    let private = dir.join(hex(&crate::vault::random::<16>()));
+    folder.create(&private)?;
+    let path = private.join(name);
+    let partial = private.join("download.part");
     let result = async {
         let digest = get_to(proxy, &asset.url, &partial, &progress).await?;
         if !hex(&digest).eq_ignore_ascii_case(&expected) {
             return Err(UiError::new("UPDATE_CHECKSUM", "the downloaded file does not match its checksum"));
-        }
-        if path.exists() {
-            std::fs::remove_file(&path)?;
         }
         std::fs::rename(&partial, &path)?;
         Ok(path.clone())
@@ -206,6 +211,7 @@ pub async fn download(
     .await;
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_dir(&private);
     }
     result
 }
@@ -415,6 +421,9 @@ async fn get_to(proxy: &ProxyConfig, url: &str, path: &Path, progress: &impl Fn(
     let mut hasher = ring::digest::Context::new(&ring::digest::SHA256);
     let mut total = 0u64;
     read_body(stream, length, chunked, |piece| {
+        if total.saturating_add(piece.len() as u64) > 512 * 1024 * 1024 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "update too large").into());
+        }
         file.write_all(piece)?;
         hasher.update(piece);
         total += piece.len() as u64;
@@ -499,6 +508,12 @@ mod tests {
     fn prereleases_are_not_offered() {
         let raw = RawRelease { tag_name: "v9.0.0".into(), draft: false, prerelease: true, assets: vec![] };
         assert_eq!(release_from(raw, None), None);
+    }
+
+    #[test]
+    fn signing_key_is_pinned() {
+        assert!(signed_updates_enabled());
+        assert_eq!(hex(&signing_key().unwrap()), "e1b725f5797b5b9424f141ec36ab558dcdf0fa594d063eff451eb66b6d61f1ba");
     }
 
     #[test]

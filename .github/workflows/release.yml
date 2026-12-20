@@ -1,18 +1,18 @@
 name: Pitergram Windows x64 + macOS Universal
 on:
   push:
-    tags: ['v*']
+    branches: ['candidate-*']
 permissions:
   contents: read
 jobs:
   macos:
     uses: ./.github/workflows/macos.yml
     permissions:
-      contents: write
+      contents: read
   windows:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     env:
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
@@ -26,7 +26,7 @@ jobs:
           version=$(python -c 'import tomllib; print(tomllib.load(open("native/Cargo.toml", "rb"))["package"]["version"])')
           tag="v$version"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
+          test "$GITHUB_REF_NAME" = "candidate-$version"
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Test Windows release
         shell: bash
@@ -43,12 +43,12 @@ jobs:
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
           python packaging/windows.py target/release/oxigram-native.exe ntg.zip
-      - name: Verify Windows installer upgrade from 0.8.1
+      - name: Verify Windows installer upgrade from 0.9.0
         shell: pwsh
         run: |
-          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.8.1.exe'
-          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.8.1/pitergram-windows-x64-0.8.1-setup.exe' -OutFile $old
-          if ((Get-FileHash $old).Hash -ne 'c4cce57ffa1f6ecee3d7f36455390002101e56586a39ae1ced4e02839c01673f') { throw 'Unexpected baseline installer' }
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.9.0.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.9.0/pitergram-windows-x64-0.9.0-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'f15a9e8cd88c30375361b5f22a8111f9677987aa30c6f31c8fbc9c22ddaedabf') { throw 'Unexpected baseline installer' }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
           $exe = Join-Path $dir 'Pitergram.exe'
           $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
@@ -64,11 +64,11 @@ jobs:
           path: target/pitergram/*
           if-no-files-found: error
           retention-days: 5
-  publish:
+  candidate:
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -76,17 +76,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Verify both manifests and publish one release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify packages for offline signing
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
+          version=${GITHUB_REF_NAME#candidate-}
           mkdir dist
           for os in windows mac; do
             (cd "artifacts/$os-dist" && sha256sum -c SHA256SUMS.txt)
           done
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          awk '/^## / && ++n == 2 {exit} {print}' CHANGELOG.md > release-notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME · Чёткая картошка" --notes-file release-notes.md
+          echo "::notice::PITERGRAM_SUMS=$(base64 -w0 dist/SHA256SUMS.txt)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error

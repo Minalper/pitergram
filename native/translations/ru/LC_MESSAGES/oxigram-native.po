@@ -2491,6 +2491,9 @@ msgstr "Откройте пакет и установите его"
 msgid "Package downloaded: {}"
 msgstr "Пакет скачан: {}"
 
+msgid "Pitergram will restart. If automatic replacement is unavailable, install from the disk image."
+msgstr "Pitergram перезапустится. Если автоматическая замена недоступна, установите приложение из образа диска."
+
 msgid "Drag Pitergram to Applications, then restart"
 msgstr "Перетащите Pitergram в «Программы», затем перезапустите"
 

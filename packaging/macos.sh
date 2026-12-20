@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)
-[[ "$GITHUB_REF_NAME" == "macos-$version-beta."* || "$GITHUB_REF_NAME" == "v$version" ]]
+[[ "$GITHUB_REF_NAME" == "macos-$version-beta."* || "$GITHUB_REF_NAME" == "candidate-$version" ]]
 [[ $(awk -F '"' '/^version = / {print $2;exit}' native/Cargo.toml) == "$version" ]]
 work=$(mktemp -d)
 app="$work/image/Pitergram.app"
@@ -42,6 +42,13 @@ kill -0 "$pid"
 ps -p "$pid" -o pid,rss,comm
 kill "$pid"
 wait "$pid" || true
+hdiutil detach "$work/mounted"
+trap - EXIT
+bash packaging/test-swap.sh
+xattr -w com.apple.quarantine '0081;60000000;Pitergram;' "$dmg"
+stage=$(bash native/src/update/stage.sh "$dmg" "$work/Pitergram.app" "$version")
+cmp "$bin" "$stage/Pitergram.app/Contents/MacOS/Pitergram"
+xattr -p com.apple.quarantine "$stage/Pitergram.app"
 cd target/mac-dist
 shasum -a 256 "${dmg##*/}" > SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt

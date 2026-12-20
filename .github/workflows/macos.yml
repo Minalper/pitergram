@@ -1,8 +1,6 @@
 name: Pitergram macOS Universal
 on:
   workflow_call:
-  push:
-    tags: ['macos-*-beta.*']
 permissions:
   contents: read
 jobs:
@@ -10,7 +8,7 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 90
     permissions:
-      contents: write
+      contents: read
     env:
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
@@ -30,16 +28,9 @@ jobs:
       - name: Package, verify both slices and launch from DMG
         run: bash packaging/macos.sh
       - name: Pass verified DMG to stable release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: mac-dist
           path: target/mac-dist/*
           if-no-files-found: error
           retention-days: 5
-      - name: Publish separate Mac preview
-        if: startsWith(github.ref, 'refs/tags/macos-')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "Pitergram · $GITHUB_REF_NAME" --notes-file packaging/mac-preview.md target/mac-dist/*.dmg target/mac-dist/SHA256SUMS.txt

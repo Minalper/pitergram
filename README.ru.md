@@ -47,7 +47,9 @@ bash packaging/macos.sh
 
 Включите GitHub Actions в форке. Согласуйте версии в `core/Cargo.toml`, `native/Cargo.toml`, `Cargo.lock` и `packaging/Info.plist` (`CFBundleShortVersionString` и номер сборки `CFBundleVersion`). Обновите `CHANGELOG.md`.
 
-- **Стабильный выпуск:** отправьте тег `vX.Y.Z` с версией приложения. [release.yml](.github/workflows/release.yml) запускает тесты и сборки Windows и macOS, проверяет обновление установленной Windows-версии и контрольные суммы обеих сборок. Только после успеха обеих задач публикуется один релиз: EXE, ZIP, DMG и общий `SHA256SUMS.txt`.
-- **Предварительная версия только для Mac:** тег `macos-X.Y.Z-beta.N` запускает [macos.yml](.github/workflows/macos.yml). Образ и его контрольные суммы публикуются как отдельный предрелиз без отметки Latest.
+- **Стабильный выпуск:** отправьте проверенный коммит в `candidate-X.Y.Z`. [release.yml](.github/workflows/release.yml) проверит обе платформы и обновление Windows, не создавая релиз. Скачайте артефакт `candidate` успешного запуска, проверьте SHA коммита, происхождение сборки, пакеты и их суммы независимо. Не подписывайте автоматически данные из GitHub.
+- На доверенной машине из каталога с тремя пакетами и `SHA256SUMS.txt` запустите `python3 /путь/к/packaging/check-release.py X.Y.Z --sign /путь/вне/репозитория/к/ключу.pem` (Python 3.11+, OpenSSL 3). Повторите без `--sign` для проверки. Приватный ключ никогда не передавайте в GitHub.
+- На том же коммите создайте аннотированный тег `vX.Y.Z` с единственной строкой `RUN_ID:HEX_SIGNATURE`, где `RUN_ID` — номер запуска Actions, а `HEX_SIGNATURE` — вывод `xxd -p -c 64 SHA256SUMS.txt.sig`. После отправки тега [publish.yml](.github/workflows/publish.yml) проверит исходный запуск, подпись и все три пакета и выпустит их без пересборки вместе с манифестом и подписью.
+- **Предварительная версия только для Mac:** тег `macos-X.Y.Z-beta.N` запускает [macos-preview.yml](.github/workflows/macos-preview.yml). Образ и его контрольные суммы публикуются как отдельный предрелиз без отметки Latest.
 
 Ручного запуска публикации нет. Отдельная [проверка NTgCalls на Apple Silicon](.github/workflows/macos-calls.yml) ничего не публикует.

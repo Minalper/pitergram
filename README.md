@@ -2,9 +2,16 @@
 <h1 align="center">Pitergram</h1>
 <p align="center"><a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/Developed%20with-Hermes%20Agent-238636" alt="Developed with Hermes Agent"></a></p>
 <p align="center">Для тех, кто хочет читать мемы, пока компьютер занят чем-нибудь ещё. 🥔<br>Неофициальный Telegram для Windows x64 и macOS на Rust и Slint.<br>Форк <a href="https://github.com/Timon2306/oxigram">Oxigram</a> от Timon2306.</p>
-<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.9.0-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.9.0.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
+<p align="center"><a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-0.9.1-setup.exe"><b>Windows x64</b></a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-windows-x64-portable.zip">Portable</a> · <a href="https://github.com/Minalper/pitergram/releases/latest/download/pitergram-macos-universal-0.9.1.dmg"><b>macOS Universal</b></a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.ru.md">Собрать из исходников</a></p>
 
 [Сообщить о баге](https://github.com/Minalper/pitergram/issues/new?template=bug_report.yml) · [Приватно сообщить об уязвимости](https://github.com/Minalper/pitergram/security/advisories/new)
+
+## Pitergram 0.9.1 · Подписанная картошка 🥔
+
+С версии 0.9.0 перейди на 0.9.1 вручную. Дальше нажми **Настройки → О программе → Обновить**: клиент проверит подпись Ed25519 и контрольную сумму загрузки. Без действительной подписи установка из клиента не начнётся.
+
+- **Windows x64:** установленная версия запускает проверенный установщик и закрывается для перезапуска. Portable по-прежнему обновляется вручную через ZIP.
+- **macOS:** для `Pitergram.app` в `/Applications` или `~/Applications` клиент попробует заменить приложение и перезапустить его. Если подготовка не удалась, откроется проверенный DMG. macOS может запросить подтверждение или заблокировать запуск: подпись обновлений не заменяет нотариальное заверение Apple.
 
 ## Pitergram 0.9.0 · Чёткая картошка 🥔
 
@@ -20,7 +27,7 @@
 - **Прокси.** С SOCKS5, HTTP, WebSocket и MTProxy голосовые звонки отключены: звук не должен идти в обход прокси. Смена маршрута прерывает текущий звонок.
 - **Локальные данные.** Основной пароль теперь защищает настройки прокси, черновики, быстрые фразы, даты сообщений и диалогов, ID отправителей в сообщениях и реакции. Сбой включения защиты больше не удаляет черновики.
 - **Ограничение:** это не полное шифрование SQLite. ID чатов и записи справочника пользователей остаются читаемыми. Используй шифрование диска. Старые резервные копии и старый `lock.json` храни как секреты.
-- **Обновления.** Проверка версий осталась, установка вручную. Независимого ключа подписи пока нет. SHA-256 из того же релиза не доказывает авторство файла. Подробнее в [SECURITY.md](SECURITY.md).
+- **Обновления.** Проверка версий осталась, установка вручную. В 0.8.1 независимого ключа подписи ещё не было. SHA-256 из того же релиза не доказывает авторство файла. Подробнее в [SECURITY.md](SECURITY.md).
 
 ## Pitergram 0.8.0 · Медийная картошка 🥔
 
@@ -101,7 +108,7 @@
 2. Получите свои `api_id` и `api_hash` в [API development tools](https://my.telegram.org/apps). Введите их только в приложении, затем войдите в Telegram.
 3. Pitergram создаёт собственный профиль. В переносной версии данные входа хранятся рядом с `Pitergram.exe`. **Не отправляйте эту папку другим людям.**
 
-Клиент сообщает о новых версиях, но без доверенного ключа не скачивает и не запускает установщик. Для Portable закрой клиент и распакуй ZIP поверх прежней версии, сохранив каталог профиля.
+Начиная с 0.9.1 клиент проверяет подпись обновлений по встроенному открытому ключу. Для Portable закрой клиент и распакуй ZIP поверх прежней версии, сохранив каталог профиля.
 
 ### Голосовые звонки
 

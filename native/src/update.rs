@@ -152,7 +152,7 @@ fn install() {
     {
         crate::menus::confirm(
             &tr!("Version {} is available", release.version),
-            &format!("{}\n{}", _asset.name, tr!("Drag Pitergram to Applications, then restart")),
+            &format!("{}\n{}", _asset.name, tr!("Pitergram will restart. If automatic replacement is unavailable, install from the disk image.")),
             &tr!("Update"), "", move |_| download(release),
         );
     }
@@ -172,6 +172,7 @@ fn download(release: Release) {
     let dir = std::env::temp_dir().join("pitergram-update");
     let proxy = tg().proxy();
     let total = asset.size;
+    let version = release.version.clone();
     let last = Arc::new(AtomicI32::new(-1));
     run(
         async move {
@@ -196,11 +197,15 @@ fn download(release: Release) {
             })
             .await
         },
-        |result| {
+        move |result| {
             let Some(ui) = ui() else { return };
             ui.set_update_busy(false);
             match result {
-                Ok(path) => hand_over(&path),
+                Ok(path) if tg().is_locked() || ui.get_stage() != "ready" || ui.get_space_open() => {
+                    let _ = std::fs::remove_file(path);
+                    ui.set_update_status("".into());
+                }
+                Ok(path) => hand_over(&path, &version),
                 Err(err) if err.code == "UPDATE_SIGNATURE" => {
                     ui.set_update_status(tr!("Missing or invalid update signature. Installation cancelled.").into())
                 }
@@ -217,7 +222,7 @@ fn download(release: Release) {
 }
 
 /// Runs the checked installer.
-fn hand_over(path: &Path) {
+fn hand_over(path: &Path, _version: &str) {
     #[cfg(windows)]
     {
         // The NSIS installer replaces the program; Pitergram quits so its exe
@@ -250,12 +255,69 @@ fn hand_over(path: &Path) {
         if !quarantine(path) {
             let _ = std::fs::remove_file(path);
             status(&tr!("Could not start the installer"));
-        } else if !tg().is_locked() && ui().is_some_and(|w| w.get_stage() == "ready" && !w.get_space_open()) && open_file(path) {
-            status(&tr!("Drag Pitergram to Applications, then restart"));
         } else {
-            status(&tr!("Image downloaded: {}", path.display()));
+            install_mac(path.to_owned(), _version.to_owned());
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn install_mac(image: std::path::PathBuf, version: String) {
+    use std::process::Command;
+    use std::path::PathBuf;
+    let Some(window) = ui() else { return };
+    window.set_update_busy(true);
+    status(&tr!("Starting the installer…"));
+    let dmg = image.clone();
+    run(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+                let app = exe.ancestors().nth(3)?;
+                let home = PathBuf::from(std::env::var_os("HOME")?);
+                if exe != app.join("Contents/MacOS/Pitergram")
+                    || (app != Path::new("/Applications/Pitergram.app") && app != home.join("Applications/Pitergram.app"))
+                {
+                    return None;
+                }
+                let output = Command::new("/bin/bash").env_remove("BASH_ENV")
+                    .args(["-c", include_str!("update/stage.sh"), "stage"])
+                    .arg(dmg).arg(app).arg(version).output().ok()?;
+                let stage = PathBuf::from(String::from_utf8(output.stdout).ok()?);
+                (output.status.success() && stage.parent() == app.parent() && stage.join("Pitergram.app").is_dir())
+                    .then(|| (app.to_owned(), stage))
+            }).await.ok().flatten()
+        },
+        move |prepared| {
+            let Some(window) = ui() else { return };
+            window.set_update_busy(false);
+            if tg().is_locked() || window.get_stage() != "ready" || window.get_space_open() {
+                window.set_update_status("".into());
+                return;
+            }
+            if let Some((app, stage)) = prepared {
+                let script = concat!(include_str!("update/swap.sh"), r#"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+for ((i=0; i<300; i++)); do
+    if ! kill -0 "$3" 2>/dev/null; then replace "$1" "$2"; exit $?; fi
+    sleep 0.1
+done
+exit 1
+"#);
+                if Command::new("/bin/bash").env_remove("BASH_ENV").args(["-c", script, "replace"])
+                    .arg(app).arg(stage).arg(std::process::id().to_string()).spawn().is_ok()
+                {
+                    let _ = slint::quit_event_loop();
+                    return;
+                }
+            }
+            if open_file(&image) {
+                status(&tr!("Drag Pitergram to Applications, then restart"));
+            } else {
+                status(&tr!("Image downloaded: {}", image.display()));
+            }
+        },
+    );
 }
 
 // Rust's HTTPS client does not mark Internet downloads for Gatekeeper.
