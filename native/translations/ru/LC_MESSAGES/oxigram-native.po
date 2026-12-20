@@ -733,6 +733,135 @@ msgstr "Звонки отключены: через прокси звук не �
 msgid "Without a main passcode, proxy credentials are saved unencrypted."
 msgstr "Без основного пароля данные прокси хранятся незашифрованными."
 
+msgid "Admins"
+msgstr "Администраторы"
+
+msgid "Allow saving content"
+msgstr "Разрешить сохранение материалов"
+
+msgid "Change photo"
+msgstr "Сменить фото"
+
+msgid "Change ringtone…"
+msgstr "Сменить рингтон…"
+
+msgid "Channel posts will be forwarded to this group. Subscribers can see its messages."
+msgstr "Публикации канала будут пересылаться в эту группу. Подписчики увидят её сообщения."
+
+msgid "Channel updated."
+msgstr "Канал обновлён."
+
+msgid "Check your chats before creating another group."
+msgstr "Проверь список чатов перед повторным созданием группы."
+
+msgid "Choose a valid MP3 or WAV up to 8 MB"
+msgstr "Выбери исправный файл MP3 или WAV до 8 МБ"
+
+msgid "Choose ringtone…"
+msgstr "Выбрать рингтон…"
+
+msgid "Could not save call sounds"
+msgstr "Не удалось сохранить настройки звонков"
+
+msgid "Could not upload the photo."
+msgstr "Не удалось загрузить фото."
+
+msgid "Disable signatures and author profiles"
+msgstr "Отключить подписи и профили авторов"
+
+msgid "Hide author profiles"
+msgstr "Скрыть профили авторов"
+
+msgid "Incoming ringtone"
+msgstr "Мелодия входящего звонка"
+
+msgid "Invalid or unavailable username."
+msgstr "Имя недоступно или указано неверно."
+
+msgid "Link discussion group"
+msgstr "Привязать группу обсуждения"
+
+msgid "MP3 or WAV, up to 8 MB. A local copy is saved without encryption."
+msgstr "MP3 или WAV до 8 МБ. Копия на устройстве хранится без шифрования."
+
+msgid "Make channel private"
+msgstr "Сделать канал частным"
+
+msgid "Make channel public"
+msgstr "Сделать канал публичным"
+
+msgid "Make the group history visible before linking it."
+msgstr "Сначала открой историю группы для новых участников."
+
+msgid "Manage channel"
+msgstr "Управление каналом"
+
+msgid "New group"
+msgstr "Создать группу"
+
+msgid "New private group"
+msgstr "Новая частная группа"
+
+msgid "No eligible supergroups"
+msgstr "Нет подходящих супергрупп"
+
+msgid "Other public usernames are active."
+msgstr "Активны другие публичные имена."
+
+msgid "Outgoing call music: {}"
+msgstr "Музыка при дозвоне: {}"
+
+msgid "Permissions or settings changed. Reopen management."
+msgstr "Права или настройки изменились. Открой управление заново."
+
+msgid "Photo updated."
+msgstr "Фото обновлено."
+
+msgid "Preview"
+msgstr "Послушать"
+
+msgid "Promote to admin (post messages)"
+msgstr "Назначить админом с правом публикации"
+
+msgid "Publisher"
+msgstr "Публикатор"
+
+msgid "Remove photo"
+msgstr "Удалить фото"
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "Restrict saving content"
+msgstr "Запретить сохранение материалов"
+
+msgid "Set public link"
+msgstr "Задать публичную ссылку"
+
+msgid "Show author profiles"
+msgstr "Показать профили авторов"
+
+msgid "Sign messages"
+msgstr "Подписывать сообщения"
+
+msgid "Subscribers"
+msgstr "Подписчики"
+
+msgid "Telegram does not allow this account to create groups."
+msgstr "Telegram запретил этому аккаунту создавать группы."
+
+msgid "Unlink discussion group"
+msgstr "Отвязать группу обсуждения"
+
+msgid "Use 1–128 characters for the name."
+msgstr "В названии должно быть от 1 до 128 символов."
+
+msgid "Use 5–32 letters, digits or underscores. Start with a letter."
+msgstr "От 5 до 32 латинских букв, цифр или знаков подчёркивания. Начни с буквы."
+
+msgid "You have reached Telegram's group limit."
+msgstr "Достигнут лимит групп Telegram."
+
 msgid "Potato bomb"
 msgstr "Картофельная бомба"
 

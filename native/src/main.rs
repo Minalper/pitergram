@@ -11,6 +11,7 @@
 
 mod accounts;
 mod audio;
+mod ringtone;
 mod autostart;
 mod bot_commands;
 mod buttons;
@@ -23,6 +24,7 @@ mod context_menu;
 mod downloads;
 mod drafts;
 mod group_admin;
+mod chat_avatar;
 mod invite_bot;
 mod farm;
 mod jokes;
@@ -504,6 +506,7 @@ fn main() {
     space::wire(&ui);
     invite_bot::wire(&ui);
     group_admin::wire(&ui);
+    chat_avatar::wire(&ui);
     profile_tools::wire(&ui);
     jokes::wire(&ui);
     farm::wire(&ui);
@@ -585,6 +588,7 @@ fn main() {
         }
     });
     audio::wire(&ui);
+    ringtone::wire(&ui);
     reactions::wire(&ui);
     select::wire(&ui);
     proxy::wire(&ui);
@@ -731,6 +735,7 @@ fn forget_view() {
     tg().lock_chats();
     tg().ui.set_active_chat(None);
     audio::stop();
+    ringtone::stop();
     #[cfg(any(windows, target_os = "macos"))]
     recording::cancel();
     stories::close();
@@ -772,7 +777,6 @@ fn forget_view() {
             ui.set_pinned_text(SharedString::new());
             #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
             {
-                call_panel::ring(false);
                 ui.set_voice_time(call_panel::update(0, false));
             }
             ui.set_voice_name(SharedString::new());
@@ -987,7 +991,7 @@ fn wire_main(ui: &AppWindow) {
                     tg().ui.end_call(id)
                 };
                 if sent {
-                    call_panel::ring(false);
+                    ringtone::stop();
                 } else {
                     menus::toast(tr!("Call service unavailable"));
                 }
@@ -2436,14 +2440,16 @@ impl App {
                     user,
                     status,
                     incoming,
+                    dialing,
                     connected,
                     failure,
                 } => {
                     if let Some(ui) = self.ui.upgrade() {
-                        if id != 0 && !tg().proxy().allows_calls() { continue; }
-                        if incoming || ui.get_voice_incoming() {
-                            call_panel::ring(incoming && !chat_password::protected(user));
+                        if id != 0 && (!tg().proxy().allows_calls() || tg().is_locked() || ui.get_space_open()) {
+                            ringtone::stop();
+                            continue;
                         }
+                        ringtone::state(id, incoming, dialing, chat_password::protected(user));
                         ui.set_voice_incoming(incoming);
                         ui.set_voice_time(call_panel::update(id, connected));
                         ui.set_voice_name(SharedString::new());

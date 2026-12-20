@@ -733,6 +733,135 @@ msgstr "Дзвінки вимкнено: звук через проксі не �
 msgid "Without a main passcode, proxy credentials are saved unencrypted."
 msgstr "Без основного пароля дані проксі зберігаються незашифрованими."
 
+msgid "Admins"
+msgstr "Адміністратори"
+
+msgid "Allow saving content"
+msgstr "Дозволити зберігати матеріали"
+
+msgid "Change photo"
+msgstr "Змінити фото"
+
+msgid "Change ringtone…"
+msgstr "Змінити рингтон…"
+
+msgid "Channel posts will be forwarded to this group. Subscribers can see its messages."
+msgstr "Дописи каналу пересилатимуться в цю групу. Підписники бачитимуть її повідомлення."
+
+msgid "Channel updated."
+msgstr "Канал оновлено."
+
+msgid "Check your chats before creating another group."
+msgstr "Перевір список чатів перед повторним створенням групи."
+
+msgid "Choose a valid MP3 or WAV up to 8 MB"
+msgstr "Вибери справний файл MP3 або WAV до 8 МБ"
+
+msgid "Choose ringtone…"
+msgstr "Вибрати рингтон…"
+
+msgid "Could not save call sounds"
+msgstr "Не вдалося зберегти налаштування дзвінків"
+
+msgid "Could not upload the photo."
+msgstr "Не вдалося завантажити фото."
+
+msgid "Disable signatures and author profiles"
+msgstr "Вимкнути підписи та профілі авторів"
+
+msgid "Hide author profiles"
+msgstr "Приховати профілі авторів"
+
+msgid "Incoming ringtone"
+msgstr "Мелодія вхідного дзвінка"
+
+msgid "Invalid or unavailable username."
+msgstr "Ім’я недоступне або вказане неправильно."
+
+msgid "Link discussion group"
+msgstr "Прив’язати групу обговорення"
+
+msgid "MP3 or WAV, up to 8 MB. A local copy is saved without encryption."
+msgstr "MP3 або WAV до 8 МБ. Копія на пристрої зберігається без шифрування."
+
+msgid "Make channel private"
+msgstr "Зробити канал приватним"
+
+msgid "Make channel public"
+msgstr "Зробити канал публічним"
+
+msgid "Make the group history visible before linking it."
+msgstr "Спершу відкрий історію групи для нових учасників."
+
+msgid "Manage channel"
+msgstr "Керування каналом"
+
+msgid "New group"
+msgstr "Створити групу"
+
+msgid "New private group"
+msgstr "Нова приватна група"
+
+msgid "No eligible supergroups"
+msgstr "Немає відповідних супергруп"
+
+msgid "Other public usernames are active."
+msgstr "Активні інші публічні імена."
+
+msgid "Outgoing call music: {}"
+msgstr "Музика під час виклику: {}"
+
+msgid "Permissions or settings changed. Reopen management."
+msgstr "Права або налаштування змінилися. Відкрий керування знову."
+
+msgid "Photo updated."
+msgstr "Фото оновлено."
+
+msgid "Preview"
+msgstr "Послухати"
+
+msgid "Promote to admin (post messages)"
+msgstr "Призначити адміном із правом публікації"
+
+msgid "Publisher"
+msgstr "Видавець"
+
+msgid "Remove photo"
+msgstr "Видалити фото"
+
+msgid "Reset"
+msgstr "Скинути"
+
+msgid "Restrict saving content"
+msgstr "Заборонити зберігати матеріали"
+
+msgid "Set public link"
+msgstr "Задати публічне посилання"
+
+msgid "Show author profiles"
+msgstr "Показати профілі авторів"
+
+msgid "Sign messages"
+msgstr "Підписувати повідомлення"
+
+msgid "Subscribers"
+msgstr "Підписники"
+
+msgid "Telegram does not allow this account to create groups."
+msgstr "Telegram заборонив цьому акаунту створювати групи."
+
+msgid "Unlink discussion group"
+msgstr "Відв’язати групу обговорення"
+
+msgid "Use 1–128 characters for the name."
+msgstr "У назві має бути від 1 до 128 символів."
+
+msgid "Use 5–32 letters, digits or underscores. Start with a letter."
+msgstr "Від 5 до 32 латинських літер, цифр або підкреслень. Почни з літери."
+
+msgid "You have reached Telegram's group limit."
+msgstr "Досягнуто ліміту груп Telegram."
+
 msgid "Potato bomb"
 msgstr "Картопляна бомба"
 

@@ -239,10 +239,15 @@ mod tests {
         stream.read_exact(&mut back).await.unwrap();
         assert_eq!(&back, b"hello");
         drop(params);
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while TcpStream::connect(&local).await.is_ok() {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // Windows can delay reporting a refused loopback connection.
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match TcpStream::connect(&local).await {
+                    Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+                    Err(error) => break error,
+                }
             }
         }).await.expect("the proxy listener survived its pool");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
     }
 }

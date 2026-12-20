@@ -42,8 +42,7 @@ pub fn invalidate() {
 pub fn toggle_streaming() {
     let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
     STREAM_EPOCH.fetch_add(1, Ordering::SeqCst);
-    #[cfg(windows)]
-    if streaming() { crate::call_panel::ring(false); }
+    if streaming() { crate::ringtone::stop(); }
 }
 
 fn can_present(epoch: usize) -> bool {
@@ -61,8 +60,7 @@ pub fn muted_by_user() -> bool {
 /// Updates the flag and the tray menu label (call on the UI thread).
 pub fn set_mute_all(on: bool) {
     MUTE_ALL.store(on, Ordering::Relaxed);
-    #[cfg(windows)]
-    if on { crate::call_panel::ring(false); }
+    if on { crate::ringtone::stop(); }
 }
 
 #[test]

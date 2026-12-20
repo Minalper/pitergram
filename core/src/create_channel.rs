@@ -1,4 +1,4 @@
-//! Create a private broadcast; no username, invite or participant RPCs.
+//! Create a private broadcast or supergroup; no username, invite or participant RPCs.
 mod request;
 
 use crate::{chats, error::UiError, store::chats::DialogRow, tg::Telegram};
@@ -8,8 +8,14 @@ use grammers_session::{
     types::{PeerId, PeerInfo},
 };
 
-pub async fn create(tg: &Telegram, owner: i64, title: &str, about: &str) -> Result<DialogRow, UiError> {
-    let request = request::request(title, about).map_err(|code| UiError::new(code, code))?;
+pub async fn create(
+    tg: &Telegram,
+    owner: i64,
+    title: &str,
+    about: &str,
+    group: bool,
+) -> Result<DialogRow, UiError> {
+    let request = request::request(title, about, group).map_err(|code| UiError::new(code, code))?;
     let handles = tg.handles().await?;
     if tg.is_locked() || owner <= 0 || handles.owner != owner {
         return Err(UiError::new("NOT_AUTHORIZED", "account changed"));
@@ -17,7 +23,7 @@ pub async fn create(tg: &Telegram, owner: i64, title: &str, about: &str) -> Resu
     let reply = handles.client.invoke(&request).await?;
     // The mutation succeeded: a missing peer or failed cache write must not invite a retry.
     let unavailable = || UiError::new("CHANNEL_CREATED", "refresh dialogs");
-    let channel = request::created(reply).ok_or_else(unavailable)?;
+    let channel = request::created(reply, group).ok_or_else(unavailable)?;
     let id = PeerId::channel(channel.id)
         .map(chats::dialog_id)
         .ok_or_else(unavailable)?;
@@ -32,7 +38,7 @@ pub async fn create(tg: &Telegram, owner: i64, title: &str, about: &str) -> Resu
         id,
         title,
         last_date,
-        kind: "channel".into(),
+        kind: if group { "group" } else { "channel" }.into(),
         can_post: true,
         last_text: String::new(),
         last_outgoing: false,

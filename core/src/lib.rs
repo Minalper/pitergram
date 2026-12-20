@@ -19,6 +19,7 @@ pub mod create_channel;
 pub mod config;
 pub mod downloads;
 pub mod group_admin;
+pub mod chat_avatar;
 pub mod invite_bot;
 pub mod profile_tools;
 pub mod network_audit;

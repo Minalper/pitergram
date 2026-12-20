@@ -85,7 +85,7 @@ impl UiSink {
         }
     }
     fn status(&self, id: i64, user: i64, status: String, incoming: bool, failure: bool) {
-        self.call_state(id, user, status, incoming, failure, false);
+        self.call_state(id, user, status, incoming, failure, false, false);
     }
     fn call_state(
         &self,
@@ -95,8 +95,10 @@ impl UiSink {
         incoming: bool,
         failure: bool,
         connected: bool,
+        dialing: bool,
     ) {
         self.send(vec![UiEvent::Voice {
+            dialing,
             connected,
             id,
             user,
@@ -242,7 +244,7 @@ impl Session {
                 if w.video || !identity.matches(w.id, w.admin_id, w.participant_id) {
                     return Err(error("Unexpected call participant"));
                 }
-                ui.status(w.id, user, tr!("Calling…"), false, false);
+                ui.call_state(w.id, user, tr!("Calling…"), false, false, false, true);
                 Ok(Some(Self {
                     identity,
                     peer: peer(w.id, w.access_hash),
@@ -304,7 +306,7 @@ impl Session {
                         }
                         _ => return Err(error("Voice connection lost")),
                     };
-                    ui.call_state(id, self.user, status, false, false, state == 1);
+                    ui.call_state(id, self.user, status, false, false, state == 1, false);
                     continue;
                 }
                 Command::Answer(i) if i == id && self.engine.is_none() => {

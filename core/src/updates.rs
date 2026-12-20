@@ -38,6 +38,7 @@ pub enum UiEvent {
         user: i64,
         status: String,
         incoming: bool,
+        dialing: bool,
         connected: bool,
         failure: bool,
     },

@@ -10,10 +10,15 @@ pub fn endpoints<'a>(
         .into_iter()
         .filter_map(|(label, metadata)| {
             let mut data: Value = serde_json::from_str(metadata).ok()?;
-            // WASAPI reserves 0/1 for default roles, even if they share a physical UID.
             let uid = data["uid"].as_str()?;
-            let index = i32::try_from(data["index"].as_u64()?).ok()?;
-            if (cfg!(windows) && index < 2) || uid == "default"
+            // NTgCalls 3.0.7 CoreAudio emits only uid and is_microphone; WASAPI reserves 0/1.
+            if cfg!(windows) || data.get("index").is_some() {
+                let index = i32::try_from(data["index"].as_u64()?).ok()?;
+                if cfg!(windows) && index < 2 {
+                    return None;
+                }
+            }
+            if uid == "default"
                 || data["is_microphone"] != input
                 || label.is_empty()
                 || uid.is_empty()
@@ -56,6 +61,16 @@ impl Speaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_audio_endpoints_have_no_index_but_wasapi_requires_one() {
+        for input in [true, false] {
+            let data = format!(r#"{{"is_microphone":{input},"uid":"BuiltIn"}}"#);
+            let devices = endpoints(input, [("Built-in", data.as_str())]);
+            assert_eq!(by_uid(&devices, "BuiltIn").is_some(), !cfg!(windows));
+            assert!(endpoints(!input, [("Built-in", data.as_str())]).is_empty());
+        }
+    }
 
     #[test]
     fn physical_first_device_is_not_a_wasapi_alias_on_mac() {

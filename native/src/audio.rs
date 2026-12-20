@@ -218,6 +218,9 @@ enum Dec {
     Opus(opus_decoder::OpusDecoder),
 }
 
+const DIAL: &[u8] = include_bytes!("dial.mp3");
+const CHIME: &[u8] = include_bytes!("chime.wav");
+
 struct Source {
     format: Box<dyn FormatReader>,
     dec: Dec,
@@ -237,6 +240,14 @@ impl Source {
     fn open(path: &Path) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        Self::probe(mss, path)
+    }
+
+    fn tone(bytes: &'static [u8]) -> Result<Self, String> {
+        Self::probe(MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default()), Path::new(""))
+    }
+
+    fn probe(mss: MediaSourceStream<'static>, path: &Path) -> Result<Self, String> {
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -343,6 +354,7 @@ impl Source {
 
 /// What the decoder thread and the audio callback share.
 struct Shared {
+    tone: bool,
     buf: Mutex<Buf>,
     paused: AtomicBool,
     stop: AtomicBool,
@@ -373,9 +385,48 @@ pub struct Engine {
 const QUEUE_SECONDS: f64 = 0.5;
 const PRIME_SECONDS: f64 = 0.15;
 
+const MAX_TONE: u64 = 8 * 1024 * 1024;
+
+/// Validate the same bounded bytes that will be installed, not just the extension.
+pub fn ringtone_bytes(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() { return None; }
+    let mut data = Vec::new();
+    file.take(MAX_TONE + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > MAX_TONE { return None; }
+    let bytes = std::sync::Arc::<[u8]>::from(data);
+    let input = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes.clone())), Default::default());
+    let mut src = Source::probe(input, Path::new("")).ok()?;
+    let mut chunk = Vec::new();
+    let mut frames = 0;
+    while frames < 4096 && src.read(&mut chunk).ok()? {
+        if !(8000..=192000).contains(&src.rate) || !(1..=2).contains(&src.channels) || chunk.is_empty() { return None; }
+        frames += chunk.len() / src.channels;
+        chunk.clear();
+    }
+    drop(src);
+    (frames >= 1024).then(|| bytes.to_vec())
+}
+
 impl Engine {
     pub fn start(path: PathBuf, start: f64, paused: bool) -> Engine {
+        Self::spawn(move || Source::open(&path), start, paused, false)
+    }
+
+    pub fn ring(incoming: bool, custom: Option<PathBuf>) -> Engine {
+        Self::spawn(move || {
+            if !incoming { return Source::tone(DIAL); }
+            if let Some(path) = custom.as_ref()
+                && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_TONE)
+                && let Ok(source) = Source::open(path) { return Ok(source); }
+            Source::tone(CHIME)
+        }, 0.0, false, true)
+    }
+
+    fn spawn(open: impl FnOnce() -> Result<Source, String> + Send + 'static, start: f64, paused: bool, tone: bool) -> Engine {
         let shared = Arc::new(Shared {
+            tone,
             buf: Mutex::new(Buf { queue: VecDeque::new(), played: 0, base: start, rate: 48_000, eof: false, primed: false }),
             paused: AtomicBool::new(paused),
             stop: AtomicBool::new(false),
@@ -389,7 +440,7 @@ impl Engine {
             .name("audio".into())
             .stack_size(512 * 1024)
             .spawn(move || {
-                if worker_main(&path, &worker).is_err() {
+                if open().and_then(|source| worker_main(source, &worker)).is_err() {
                     worker.failed.store(true, Ordering::Release);
                 }
             });
@@ -438,10 +489,10 @@ impl Drop for Engine {
     }
 }
 
-fn worker_main(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
+fn worker_main(mut source: Source, shared: &Arc<Shared>) -> Result<(), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-    let mut source = Source::open(path)?;
+    if shared.stop.load(Ordering::Acquire) { return Ok(()); }
     let device = cpal::default_host().default_output_device().ok_or("no output device")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let out_rate = config.sample_rate().0;
@@ -569,12 +620,12 @@ where
                     out.fill(silence);
                     return;
                 };
-                if shared.paused.load(Ordering::Relaxed) || !b.primed {
+                if shared.stop.load(Ordering::Relaxed) || shared.paused.load(Ordering::Relaxed) || !b.primed {
                     out.fill(silence);
                     return;
                 }
                 let mut taken = 0usize;
-                let vol = current_volume();
+                let vol = if shared.tone { 0.55 } else { current_volume() };
                 for slot in out.iter_mut() {
                     match b.queue.pop_front() {
                         Some(v) => {
@@ -1082,6 +1133,25 @@ fn publish() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_tones_decode_and_restart() {
+        for (bytes, seconds) in [(DIAL, 60.0), (CHIME, 1.3)] {
+            let mut source = Source::tone(bytes).unwrap();
+            let mut chunk = Vec::new();
+            let mut samples = 0;
+            let mut audible = false;
+            while source.read(&mut chunk).unwrap() {
+                samples += chunk.len();
+                audible |= chunk.iter().any(|x| x.abs() > 0.001);
+                chunk.clear();
+            }
+            assert!(audible);
+            assert!((samples as f64 / source.rate as f64 / source.channels as f64 - seconds).abs() < 0.2);
+            assert!(Source::tone(bytes).unwrap().read(&mut chunk).unwrap());
+        }
+        assert!(Source::tone(b"not audio").is_err());
+    }
 
     #[test]
     fn unpacks_five_bit_values() {

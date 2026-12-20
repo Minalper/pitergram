@@ -586,6 +586,15 @@ fn layout_shot() {
                 ui.set_group_tab(tab);
                 save(&window, 640, 480, &dir.join(format!("shot-group-{tab}.png")));
             }
+            ui.set_group_channel(true);
+            ui.set_group_permissions(false);
+            ui.set_group_creator(true);
+            ui.set_group_public_edit(true);
+            ui.set_group_signatures(true);
+            ui.set_info_has_photo(true);
+            ui.set_group_title("Картофельный канал".into());
+            ui.set_group_handle("potatoes".into());
+            save(&window, 640, 480, &dir.join("shot-channel-settings.png"));
             crate::group_admin::clear(&ui);
             assert!(!ui.get_group_open());
             window.set_size(slint::PhysicalSize::new(1100, 800));
@@ -595,6 +604,10 @@ fn layout_shot() {
         ui.set_settings_page("general".into());
         ui.set_settings_open(true);
         save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-settings.png")));
+        theme.set_call_microphone(true);
+        theme.set_custom_ring(true);
+        ui.set_settings_page("notifications".into());
+        save(&window, 1100, 800, &dir.join(format!("shot-lang-{code}-tones.png")));
         ui.set_settings_page("microphone".into());
         theme.set_microphones(ModelRc::new(VecModel::from(vec!["USB Audio".into(), "Headset".into()])));
         theme.set_microphone("Headset".into());
@@ -620,7 +633,10 @@ fn layout_shot() {
             });
             ui.set_create_channel_open(true);
             save(&window, 640, 480, &dir.join("shot-new-channel.png"));
+            ui.set_create_as_group(true);
+            save(&window, 640, 480, &dir.join("shot-new-group.png"));
             ui.set_create_channel_open(false);
+            ui.set_create_as_group(false);
             assert_eq!(opens.get(), 0);
             ui.invoke_start_joke("farm".into());
             save(&window, 640, 480, &dir.join("shot-potato-farm.png"));

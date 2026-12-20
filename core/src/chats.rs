@@ -760,6 +760,7 @@ fn no_file() -> UiError {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerInfo {
+    pub manage_channel: bool,
     pub id: i64,
     pub kind: String,
     pub title: String,
@@ -984,6 +985,7 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
     };
 
     Ok(PeerInfo {
+        manage_channel: matches!(&peer, Peer::Channel(c) if crate::group_admin::manages_channel(&c.raw)),
         id: peer_id,
         kind: summary.kind,
         title: summary.title,

@@ -43,12 +43,12 @@ jobs:
           if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
           Invoke-WebRequest -Uri 'https://github.com/pytgcalls/ntgcalls/releases/download/v3.0.7/ntgcalls.windows-x86_64-shared_libs.zip' -OutFile ntg.zip
           python packaging/windows.py target/release/oxigram-native.exe ntg.zip
-      - name: Verify Windows installer upgrade from 0.8.0
+      - name: Verify Windows installer upgrade from 0.8.1
         shell: pwsh
         run: |
-          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.8.0.exe'
-          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.8.0/pitergram-windows-x64-0.8.0-setup.exe' -OutFile $old
-          if ((Get-FileHash $old).Hash -ne 'c34d079f921635fa54d520fe939c9be5cd7f9cca276fb0dfd33376a639a1c40e') { throw 'Unexpected baseline installer' }
+          $old = Join-Path $env:RUNNER_TEMP 'pitergram-0.8.1.exe'
+          Invoke-WebRequest 'https://github.com/Minalper/pitergram/releases/download/v0.8.1/pitergram-windows-x64-0.8.1-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'c4cce57ffa1f6ecee3d7f36455390002101e56586a39ae1ced4e02839c01673f') { throw 'Unexpected baseline installer' }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Pitergram'
           $exe = Join-Path $dir 'Pitergram.exe'
           $new = (Get-Item 'target/pitergram/*-setup.exe').FullName
@@ -89,4 +89,4 @@ jobs:
           cp "artifacts/windows-dist/pitergram-windows-x64-$version-setup.exe" artifacts/windows-dist/pitergram-windows-x64-portable.zip "artifacts/mac-dist/pitergram-macos-universal-$version.dmg" dist/
           (cd dist && sha256sum *.exe *.zip *.dmg > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           awk '/^## / && ++n == 2 {exit} {print}' CHANGELOG.md > release-notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME · Защищеная картошка" --notes-file release-notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "Pitergram $GITHUB_REF_NAME · Чёткая картошка" --notes-file release-notes.md

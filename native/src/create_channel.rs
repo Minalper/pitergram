@@ -16,9 +16,10 @@ pub fn wire(window: &AppWindow) {
             return;
         };
         let (title, about) = (title.to_string(), about.to_string());
+        let group = window.get_create_as_group();
         window.set_create_channel_busy(true);
         run(
-            async move { create_channel::create(tg(), owner, &title, &about).await },
+            async move { create_channel::create(tg(), owner, &title, &about, group).await },
             move |result| {
                 let Some(window) = ui() else { return };
                 if with_app(|a| (a.me_id, a.dialogs_epoch)) != Some((owner, epoch)) {
@@ -47,25 +48,41 @@ pub fn wire(window: &AppWindow) {
                     }
                     Err(err) => toast(match err.code.as_str() {
                         "CHAT_TITLE_EMPTY" | "CHAT_TITLE_INVALID" => {
-                            tr!("Enter a channel name (1–128 characters).")
+                            if group {
+                                tr!("Use 1–128 characters for the group name.")
+                            } else {
+                                tr!("Enter a channel name (1–128 characters).")
+                            }
                         }
                         "CHAT_ABOUT_TOO_LONG" | "ABOUT_TOO_LONG" => {
                             tr!("The description can have up to 255 characters.")
                         }
                         "CHANNELS_TOO_MUCH" | "CHANNELS_ADMIN_PUBLIC_TOO_MUCH" => {
-                            tr!("You have reached Telegram's channel limit.")
+                            if group {
+                                tr!("You have reached Telegram's group limit.")
+                            } else {
+                                tr!("You have reached Telegram's channel limit.")
+                            }
                         }
                         "USER_RESTRICTED"
                         | "CHAT_ADMIN_REQUIRED"
                         | "USER_BANNED_IN_CHANNEL"
                         | "PREMIUM_ACCOUNT_REQUIRED"
                         | "FROZEN_METHOD_INVALID" => {
-                            tr!("Telegram does not allow this account to create channels.")
+                            if group {
+                                tr!("Telegram does not allow this account to create groups.")
+                            } else {
+                                tr!("Telegram does not allow this account to create channels.")
+                            }
                         }
                         "CHANNEL_CREATED" | "CHAT_INVALID" | "NETWORK" | "INTERNAL" | "TIMEOUT" => {
                             window.set_create_channel_open(false);
                             load_dialogs();
-                            tr!("Check your chats before creating another channel.")
+                            if group {
+                                tr!("Check your chats before creating another group.")
+                            } else {
+                                tr!("Check your chats before creating another channel.")
+                            }
                         }
                         _ => format::error(&err),
                     }),

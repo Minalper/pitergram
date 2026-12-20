@@ -31,34 +31,6 @@ pub fn update(id: i64, connected: bool) -> slint::SharedString {
     CLOCK.with_borrow_mut(|c| c.update(id, connected, Instant::now()).into())
 }
 
-// Play once, not a background loop. The embedded PCM lives for the full process.
-#[cfg(target_os = "macos")]
-pub fn ring(on: bool) {
-    if on && !crate::notify::mute_all() {
-        #[link(name = "AppKit", kind = "framework")]
-        unsafe extern "C" { fn NSBeep(); }
-        unsafe { NSBeep() };
-    }
-}
-
-#[cfg(windows)]
-pub fn ring(on: bool) {
-    use windows::{
-        Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
-        core::PCWSTR,
-    };
-    static WAV: &[u8] = include_bytes!("chime.wav");
-    let sound = if on && !crate::notify::mute_all() {
-        PCWSTR(WAV.as_ptr().cast())
-    } else {
-        PCWSTR::null()
-    };
-    // SAFETY: SND_MEMORY accepts a pointer to RIFF bytes, null stops the sound.
-    unsafe {
-        let _ = PlaySoundW(sound, None, SND_ASYNC | SND_MEMORY | SND_NODEFAULT);
-    }
-}
-
 fn label_devices(rows: &mut [(String, String)]) {
     rows.sort();
     for group in rows.chunk_by_mut(|a, b| a.0 == b.0) {

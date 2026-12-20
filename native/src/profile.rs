@@ -73,6 +73,7 @@ fn load() {
         ui.set_info_error(SharedString::new());
         ui.set_info_loading(true);
         ui.set_info_discussion(false);
+        ui.set_info_channel_admin(false);
         app.linked_group = None;
         ui.set_info_lines(ModelRc::new(VecModel::from(Vec::<ProfileLine>::new())));
         ui.set_info_media_tabs(ModelRc::new(VecModel::from(Vec::<SharedTab>::new())));
@@ -95,13 +96,15 @@ fn load() {
     }
     run(async move { chats::peer_info(tg(), peer).await }, move |info| {
         with_app(|app| {
-            if app.generation != generation {
+            if app.generation != generation || app.chat != Some(peer) {
                 return;
             }
             let Some(ui) = app.ui.upgrade() else { return };
+            if !ui.get_info_open() || tg().is_locked() { return; }
             ui.set_info_loading(false);
             match info {
                 Ok(info) => {
+                    ui.set_info_channel_admin(info.manage_channel);
                     ui.set_info_title(info.title.as_str().into());
                     ui.set_info_initial(format::initial(&info.title).into());
                     let (bot, seen) = app

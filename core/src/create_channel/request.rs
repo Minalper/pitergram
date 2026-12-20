@@ -1,6 +1,6 @@
 use grammers_client::tl::{self, functions::channels::CreateChannel};
 
-pub(super) fn created(reply: tl::enums::Updates) -> Option<tl::types::Channel> {
+pub(super) fn created(reply: tl::enums::Updates, group: bool) -> Option<tl::types::Channel> {
     let chats = match reply {
         tl::enums::Updates::Updates(u) => u.chats,
         tl::enums::Updates::Combined(u) => u.chats,
@@ -8,7 +8,12 @@ pub(super) fn created(reply: tl::enums::Updates) -> Option<tl::types::Channel> {
     };
     let mut matches = chats.into_iter().filter_map(|chat| match chat {
         tl::enums::Chat::Channel(c)
-            if c.creator && c.broadcast && !c.megagroup && !c.left && c.access_hash.is_some() =>
+            if c.creator
+                && c.megagroup == group
+                && c.broadcast != group
+                && !c.left
+                && !c.min
+                && c.access_hash.is_some() =>
         {
             Some(c)
         }
@@ -19,7 +24,7 @@ pub(super) fn created(reply: tl::enums::Updates) -> Option<tl::types::Channel> {
 }
 
 #[test]
-fn opens_only_an_owned_broadcast_from_the_reply() {
+fn opens_only_one_owned_chat_of_the_requested_kind() {
     use tl::{
         Deserializable, Serializable,
         enums::{Chat, Updates},
@@ -47,13 +52,31 @@ fn opens_only_an_owned_broadcast_from_the_reply() {
             seq: 0,
         })
     };
-    assert!(created(Updates::TooLong).is_none());
-    assert!(created(reply(vec![Chat::Channel(other.clone())])).is_none());
-    let result = created(reply(vec![Chat::Channel(other), Chat::Channel(channel)])).unwrap();
-    assert_eq!(result.id, 123);
+    let mut group = channel.clone();
+    group.id = 321;
+    group.megagroup = true;
+    group.broadcast = false;
+    let both = || {
+        reply(vec![
+            Chat::Channel(group.clone()),
+            Chat::Channel(channel.clone()),
+        ])
+    };
+    assert!(created(Updates::TooLong, false).is_none());
+    assert!(created(reply(vec![Chat::Channel(other)]), false).is_none());
+    assert_eq!(created(both(), false).unwrap().id, 123);
+    assert_eq!(created(both(), true).unwrap().id, 321);
+    assert!(created(reply(vec![Chat::Channel(channel)]), true).is_none());
+    assert!(created(reply(vec![Chat::Channel(group.clone()); 2]), true).is_none());
+    group.access_hash = None;
+    assert!(created(reply(vec![Chat::Channel(group)]), true).is_none());
 }
 
-pub(super) fn request(title: &str, about: &str) -> Result<CreateChannel, &'static str> {
+pub(super) fn request(
+    title: &str,
+    about: &str,
+    group: bool,
+) -> Result<CreateChannel, &'static str> {
     let (title, about) = (title.trim(), about.trim());
     if title.is_empty() || title.chars().count() > 128 || title.contains(['\n', '\r']) {
         return Err("CHAT_TITLE_INVALID");
@@ -62,8 +85,8 @@ pub(super) fn request(title: &str, about: &str) -> Result<CreateChannel, &'stati
         return Err("CHAT_ABOUT_TOO_LONG");
     }
     Ok(CreateChannel {
-        broadcast: true,
-        megagroup: false,
+        broadcast: !group,
+        megagroup: group,
         for_import: false,
         forum: false,
         title: title.into(),
@@ -75,13 +98,24 @@ pub(super) fn request(title: &str, about: &str) -> Result<CreateChannel, &'stati
 }
 
 #[test]
+fn private_supergroup_uses_the_same_validation() {
+    let r = request("  Команда  ", "", true).unwrap();
+    assert!(r.megagroup && !r.broadcast && !r.forum && !r.for_import);
+    assert!(r.geo_point.is_none() && r.address.is_none());
+    assert_eq!(r.title, "Команда");
+    assert!(request("  ", "", true).is_err());
+    assert!(request("a\nb", "", true).is_err());
+    assert!(request("x", &"я".repeat(256), true).is_err());
+}
+
+#[test]
 fn private_broadcast_with_optional_description() {
-    let r = request("  Новости  ", " News ").unwrap();
+    let r = request("  Новости  ", " News ", false).unwrap();
     assert!(r.broadcast && !r.megagroup && !r.forum && !r.for_import);
     assert!(r.geo_point.is_none() && r.address.is_none() && r.ttl_period.is_none());
     assert_eq!((r.title.as_str(), r.about.as_str()), ("Новости", "News"));
-    assert!(request(" News ", "").unwrap().about.is_empty());
-    assert!(request(" \n", "x").is_err());
-    assert!(request(&"я".repeat(129), "").is_err());
-    assert!(request("x", &"я".repeat(256)).is_err());
+    assert!(request(" News ", "", false).unwrap().about.is_empty());
+    assert!(request(" \n", "x", false).is_err());
+    assert!(request(&"я".repeat(129), "", false).is_err());
+    assert!(request("x", &"я".repeat(256), false).is_err());
 }

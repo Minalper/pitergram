@@ -30,6 +30,7 @@ pub enum Moderation {
     Ban,
     Unban,
     Promote,
+    Publisher,
     Demote,
 }
 use Moderation::*;
@@ -40,6 +41,7 @@ pub struct Rights {
     pub edit: bool,
     pub ban: bool,
     pub appoint: bool,
+    pub post: bool,
 }
 impl Rights {
     fn allows(&self, id: i64, owner: i64, role: Role, op: Moderation) -> bool {
@@ -48,6 +50,7 @@ impl Rights {
             && match op {
                 Remove | Ban => self.ban && role == Role::Member,
                 Unban => self.ban && role == Role::Banned,
+                Publisher => self.appoint && self.post && role == Role::Member,
                 Promote => self.appoint && role == Role::Member,
                 Demote => self.appoint && role == Role::Admin(true),
             }
@@ -70,19 +73,51 @@ pub enum Action {
     Moderate(usize, Moderation),
     Title(String),
     About(String),
+    Username(String),
+    Private,
+    Signatures,
+    Profiles,
+    Protection,
+    Discussion(Option<usize>),
     ToggleInvites,
     TogglePins,
     Link,
+}
+#[derive(Default, PartialEq, Eq)]
+pub struct ChannelSettings {
+    pub creator: bool,
+    pub username: String,
+    pub aliases: bool,
+    pub can_set_username: bool,
+    pub signatures: bool,
+    pub profiles: bool,
+    pub protected: bool,
+    pub discussion: Option<i64>,
+}
+impl ChannelSettings {
+    pub fn can_hide(&self) -> bool {
+        self.creator && self.can_set_username && !self.aliases && !self.username.is_empty()
+    }
+}
+#[derive(PartialEq)]
+pub struct Discussion {
+    pub label: String,
+    target: ty::InputChannel,
+}
+pub fn manages_channel(c: &ty::Channel) -> bool {
+    c.broadcast && !c.megagroup && !c.left && !c.min && (c.creator || c.admin_rights.is_some())
 }
 pub struct Group {
     owner: i64,
     peer: i64,
     session: Weak<SqliteSession>,
     target: PeerRef,
+    pub channel: Option<ChannelSettings>,
     pub title: String,
     pub about: String,
     pub rights: Rights,
     pub members: Vec<Member>,
+    pub candidates: Vec<Discussion>,
     pub more: bool,
     pub hidden: bool,
     defaults: Option<ty::ChatBannedRights>,
@@ -121,15 +156,30 @@ fn label(u: &User) -> String {
         u.id().bare_id().unwrap_or_default()
     )
 }
+pub fn channel_handle(value: &str) -> Result<&str> {
+    let value = value.trim();
+    let name = value.strip_prefix('@').unwrap_or(value);
+    if !(5..=32).contains(&name.len())
+        || !name.as_bytes()[0].is_ascii_alphabetic()
+        || name.ends_with('_')
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(UiError::new(
+            "CHANNEL_HANDLE_INVALID",
+            "Invalid channel username",
+        ));
+    }
+    Ok(name)
+}
 const PAGE: i32 = 50;
 impl Group {
-    pub fn supergroup(&self) -> bool {
+    pub fn channel_api(&self) -> bool {
         self.target.id.kind() == PeerKind::Channel
     }
     pub fn permissions(&self) -> Option<(bool, bool)> {
         self.defaults
             .as_ref()
-            .filter(|_| self.rights.ban)
+            .filter(|_| self.channel.is_none() && self.rights.ban)
             .map(|r| (!r.invite_users, !r.pin_messages))
     }
     pub fn can(&self, index: usize, op: Moderation) -> bool {
@@ -139,8 +189,8 @@ impl Group {
         let Some(id) = m.target.and_then(|t| t.id.bare_id()) else {
             return false;
         };
-        (op != Promote || !self.supergroup() || self.rights.link)
-            && (self.supergroup() || !matches!(op, Ban | Unban))
+        (op != Promote || !self.channel_api() || self.rights.link)
+            && (self.channel_api() || !matches!(op, Ban | Unban))
             && self.rights.allows(id, self.owner, m.role, op)
     }
     async fn handles(&self, tg: &Telegram) -> Result<Handles> {
@@ -158,26 +208,34 @@ impl Group {
         owner: i64,
         peer: i64,
         q: &str,
-        kicked: bool,
+        list: i32,
         page: i32,
     ) -> Result<Self> {
         let mut group = Self::fetch(tg, owner, peer).await?;
-        if group.hidden && !kicked {
+        if list == 3 {
+            group.candidates = group.discussions(tg).await?;
+            return Ok(group);
+        }
+        if group.hidden && list == 0 {
             return Ok(group);
         }
         let q = q.trim().trim_start_matches('@');
-        if !group.supergroup() {
+        if !group.channel_api() {
             let needle = q.to_lowercase();
             group
                 .members
                 .retain(|m| m.label.to_lowercase().contains(&needle));
         } else {
             let h = group.handles(tg).await?;
-            let filter = if kicked {
+            let filter = if list == 2 && group.channel.is_some() && q.is_empty() {
+                en::ChannelParticipantsFilter::ChannelParticipantsAdmins
+            } else if list == 1 {
                 if !group.rights.ban {
                     return Err(denied());
                 }
                 ty::ChannelParticipantsKicked { q: q.into() }.into()
+            } else if list != 0 {
+                return Err(denied());
             } else if q.is_empty() {
                 en::ChannelParticipantsFilter::ChannelParticipantsRecent
             } else {
@@ -208,6 +266,32 @@ impl Group {
                 .await;
         }
         Ok(group)
+    }
+    async fn discussions(&self, tg: &Telegram) -> Result<Vec<Discussion>> {
+        if !self.rights.edit
+            || !self
+                .channel
+                .as_ref()
+                .is_some_and(|c| c.discussion.is_none())
+        {
+            return Err(denied());
+        }
+        let h = self.handles(tg).await?;
+        let chats = h
+            .client
+            .invoke(&api::channels::GetGroupsForDiscussion {})
+            .await?;
+        Ok(chats.chats().into_iter().filter_map(|raw| {
+            let en::Chat::Channel(c) = raw else { return None };
+            if !c.megagroup || c.broadcast || c.left || c.min || c.has_link || c.monoforum ||
+                !(c.creator || matches!(c.admin_rights, Some(en::ChatAdminRights::Rights(r)) if r.change_info)) {
+                return None;
+            }
+            Some(Discussion {
+                label: format!("{} · {}", c.title, c.id),
+                target: ty::InputChannel { channel_id: c.id, access_hash: c.access_hash? },
+            })
+        }).collect())
     }
     async fn fill(
         &mut self,
@@ -257,10 +341,35 @@ impl Group {
             }
             _ => return Err(denied()),
         };
-        let Peer::Group(chat) = profile_chat(&h.client, full.chats, target.id)? else {
-            return Err(denied());
+        let mut channel = None;
+        let raw = match profile_chat(&h.client, full.chats, target.id)? {
+            Peer::Group(chat) => chat.raw,
+            Peer::Channel(chat) if manages_channel(&chat.raw) => {
+                let c = chat.raw;
+                let mut settings = ChannelSettings {
+                    creator: c.creator,
+                    username: c.username.clone().unwrap_or_default(),
+                    signatures: c.signatures,
+                    profiles: c.signature_profiles,
+                    protected: c.noforwards,
+                    ..Default::default()
+                };
+                if let Some(names) = &c.usernames {
+                    settings.username = String::new();
+                    for en::Username::Username(name) in names {
+                        if name.editable {
+                            settings.username = name.username.clone();
+                        } else if name.active {
+                            settings.aliases = true;
+                        }
+                    }
+                }
+                channel = Some(settings);
+                en::Chat::Channel(c)
+            }
+            _ => return Err(denied()),
         };
-        let (title, creator, admin, defaults, restricted) = match chat.raw {
+        let (title, creator, admin, defaults, restricted) = match raw {
             en::Chat::Chat(c) if !c.left && !c.deactivated && c.migrated_to.is_none() => (
                 c.title,
                 c.creator,
@@ -268,13 +377,17 @@ impl Group {
                 c.default_banned_rights,
                 None,
             ),
-            en::Chat::Channel(c) if !c.left && c.megagroup && !c.broadcast && !c.min => (
-                c.title,
-                c.creator,
-                c.admin_rights,
-                c.default_banned_rights,
-                c.banned_rights,
-            ),
+            en::Chat::Channel(c)
+                if channel.is_some() || (!c.left && c.megagroup && !c.broadcast && !c.min) =>
+            {
+                (
+                    c.title,
+                    c.creator,
+                    c.admin_rights,
+                    c.default_banned_rights,
+                    c.banned_rights,
+                )
+            }
             _ => return Err(denied()),
         };
         let admin = admin.map(|en::ChatAdminRights::Rights(r)| r);
@@ -282,12 +395,14 @@ impl Group {
         let link = creator || admin.as_ref().is_some_and(|r| r.invite_users);
         let rights = Rights {
             invite: link
-                || (admin.is_none()
+                || (channel.is_none()
+                    && admin.is_none()
                     && defaults.as_ref().is_some_and(|r| !r.invite_users)
                     && !matches!(restricted,Some(en::ChatBannedRights::Rights(r)) if r.invite_users||r.view_messages)),
             link,
             edit: creator || admin.as_ref().is_some_and(|r| r.change_info),
             ban: creator || admin.as_ref().is_some_and(|r| r.ban_users),
+            post: channel.is_some() && (creator || admin.as_ref().is_some_and(|r| r.post_messages)),
             appoint: creator
                 || (target.id.kind() == PeerKind::Channel
                     && admin.as_ref().is_some_and(|r| r.add_admins)),
@@ -298,15 +413,17 @@ impl Group {
             session: Arc::downgrade(&h.session),
             target,
             title,
+            channel,
             rights,
             defaults,
             about: String::new(),
             members: vec![],
+            candidates: vec![],
             more: false,
             hidden: false,
         };
         match full.full_chat {
-            en::ChatFull::Full(c) if !group.supergroup() => {
+            en::ChatFull::Full(c) if !group.channel_api() => {
                 group.about = c.about;
                 let en::ChatParticipants::Participants(list) = c.participants else {
                     return Err(denied());
@@ -328,9 +445,14 @@ impl Group {
                     )
                     .await;
             }
-            en::ChatFull::ChannelFull(c) if group.supergroup() => {
+            en::ChatFull::ChannelFull(c) if group.channel_api() => {
                 group.about = c.about;
-                group.hidden = !c.can_view_participants && c.participants_hidden;
+                group.hidden =
+                    !c.can_view_participants && (group.channel.is_some() || c.participants_hidden);
+                if let Some(settings) = &mut group.channel {
+                    settings.can_set_username = settings.creator && c.can_set_username;
+                    settings.discussion = c.linked_chat_id;
+                }
             }
             _ => return Err(denied()),
         }
@@ -371,7 +493,10 @@ impl Group {
         let fresh = Self::fetch(tg, self.owner, self.peer).await?;
         let h = self.handles(tg).await?;
         let target = fresh.target;
-        if fresh.title != self.title || fresh.supergroup() != self.supergroup() {
+        if fresh.title != self.title
+            || fresh.target.id != self.target.id
+            || fresh.channel != self.channel
+        {
             return Err(denied());
         }
         let peer = target.into();
@@ -382,7 +507,7 @@ impl Group {
             Action::Moderate(index, op) if self.can(index, op) => {
                 let user = self.members[index].target.ok_or_else(denied)?;
                 let id = user.id.bare_id().ok_or_else(denied)?;
-                let role = if self.supergroup() {
+                let role = if self.channel_api() {
                     let en::channels::ChannelParticipant::Participant(p) = client
                         .invoke(&api::channels::GetParticipant {
                             channel: channel(),
@@ -402,7 +527,7 @@ impl Group {
                         .role
                 };
                 if !fresh.rights.allows(id, self.owner, role, op)
-                    || (op == Promote && self.supergroup() && !fresh.rights.link)
+                    || (op == Promote && self.channel_api() && !fresh.rights.link)
                 {
                     return Err(denied());
                 }
@@ -415,12 +540,14 @@ impl Group {
                             .view_messages(op == Unban)
                             .await?
                     }
-                    Promote | Demote if self.supergroup() => {
+                    Promote | Publisher | Demote if self.channel_api() => {
                         client
                             .set_admin_rights(target, user)
                             .invite_users(op == Promote)
+                            .post_messages(op == Publisher)
                             .await?
                     }
+                    Publisher => return Err(denied()),
                     Promote | Demote => {
                         if !client
                             .invoke(&api::messages::EditChatAdmin {
@@ -442,7 +569,7 @@ impl Group {
                     && invite.target.id.bare_id() != Some(self.owner) =>
             {
                 let user_id = invite.target.into();
-                let en::messages::InvitedUsers::Users(result) = if self.supergroup() {
+                let en::messages::InvitedUsers::Users(result) = if self.channel_api() {
                     client
                         .invoke(&api::channels::InviteToChannel {
                             channel: channel(),
@@ -470,7 +597,7 @@ impl Group {
                     && !title.trim().is_empty()
                     && title.chars().count() <= 128 =>
             {
-                if self.supergroup() {
+                if self.channel_api() {
                     client
                         .invoke(&api::channels::EditTitle {
                             channel: channel(),
@@ -495,8 +622,82 @@ impl Group {
                     return Err(denied());
                 }
             }
+            Action::Username(_)
+            | Action::Private
+            | Action::Signatures
+            | Action::Profiles
+            | Action::Protection
+            | Action::Discussion(_) => {
+                let ch = fresh.channel.as_ref().ok_or_else(denied)?;
+                match action {
+                    Action::Username(_) | Action::Private if ch.can_set_username => {
+                        let username = match action {
+                            Action::Username(value) => channel_handle(&value)?.to_owned(),
+                            Action::Private if ch.can_hide() => String::new(),
+                            _ => return Err(denied()),
+                        };
+                        if !client
+                            .invoke(&api::channels::UpdateUsername {
+                                channel: channel(),
+                                username,
+                            })
+                            .await?
+                        {
+                            return Err(denied());
+                        }
+                    }
+                    Action::Protection if ch.creator => {
+                        client
+                            .invoke(&api::messages::ToggleNoForwards {
+                                peer,
+                                enabled: !ch.protected,
+                                request_msg_id: None,
+                            })
+                            .await?;
+                    }
+                    Action::Signatures | Action::Profiles if fresh.rights.edit => {
+                        let profiles = matches!(action, Action::Profiles);
+                        if profiles && !ch.signatures {
+                            return Err(denied());
+                        }
+                        client
+                            .invoke(&api::channels::ToggleSignatures {
+                                channel: channel(),
+                                signatures_enabled: profiles || !ch.signatures,
+                                profiles_enabled: profiles && !ch.profiles,
+                            })
+                            .await?;
+                    }
+                    Action::Discussion(index) if fresh.rights.edit => {
+                        let group = match index {
+                            Some(i) => {
+                                let selected = self.candidates.get(i).ok_or_else(denied)?;
+                                if !fresh.discussions(tg).await?.contains(selected) {
+                                    return Err(denied());
+                                }
+                                selected.target.clone().into()
+                            }
+                            None if ch.discussion.is_some() => en::InputChannel::Empty,
+                            _ => return Err(denied()),
+                        };
+                        if !self
+                            .handles(tg)
+                            .await?
+                            .client
+                            .invoke(&api::channels::SetDiscussionGroup {
+                                broadcast: channel(),
+                                group,
+                            })
+                            .await?
+                        {
+                            return Err(denied());
+                        }
+                    }
+                    _ => return Err(denied()),
+                }
+            }
             Action::ToggleInvites | Action::TogglePins
-                if fresh.rights.ban && fresh.defaults == self.defaults =>
+                if fresh.permissions().is_some() && fresh.defaults == self.defaults =>
             {
                 let mut r = fresh.defaults.ok_or_else(denied)?;
                 if matches!(action, Action::ToggleInvites) {
@@ -542,6 +743,53 @@ impl Group {
 mod tests {
     use super::*;
     #[test]
+    fn channel_handle_requires_explicit_privacy_change() {
+        for value in [
+            "",
+            " ",
+            "@",
+            "t.me/name",
+            "1name",
+            "alpha_",
+            "short.name",
+            "тест123",
+        ] {
+            assert!(channel_handle(value).is_err());
+        }
+        assert_eq!(channel_handle(" @Hello_123 ").unwrap(), "Hello_123");
+    }
+    #[test]
+    fn private_requires_owner_and_no_other_public_links() {
+        let mut ch = ChannelSettings {
+            username: "public".into(),
+            can_set_username: true,
+            ..Default::default()
+        };
+        assert!(!ch.can_hide());
+        ch.creator = true;
+        assert!(ch.can_hide());
+        ch.aliases = true;
+        assert!(!ch.can_hide());
+        ch.aliases = false;
+        ch.username.clear();
+        assert!(!ch.can_hide());
+    }
+    #[test]
+    fn publishing_is_a_separate_grant() {
+        let mut rights = Rights {
+            appoint: true,
+            link: true,
+            ..Default::default()
+        };
+        assert!(rights.allows(2, 1, Role::Member, Promote));
+        assert!(!rights.allows(2, 1, Role::Member, Publisher));
+        rights.post = true;
+        assert!(rights.allows(2, 1, Role::Member, Publisher));
+        assert!(!rights.allows(2, 1, Role::Admin(true), Publisher));
+        rights.appoint = false;
+        assert!(!rights.allows(2, 1, Role::Member, Publisher));
+    }
+    #[test]
     fn moderation_requires_matching_target_and_rights() {
         let all = Rights {
             ban: true,
@@ -551,7 +799,7 @@ mod tests {
         assert!(all.allows(2, 1, Role::Member, Ban));
         assert!(all.allows(2, 1, Role::Banned, Unban));
         assert!(all.allows(2, 1, Role::Admin(true), Demote));
-        for action in [Remove, Ban, Unban, Promote, Demote] {
+        for action in [Remove, Ban, Unban, Promote, Publisher, Demote] {
             assert!(!all.allows(1, 1, Role::Member, action));
             assert!(!all.allows(2, 1, Role::Owner, action));
             assert!(!all.allows(2, 1, Role::Admin(false), action));
