@@ -26,7 +26,12 @@ jobs:
       - name: Build Apple Silicon and Intel
         run: cargo build --locked --release --no-default-features --features oxigram-native/plugins -p oxigram-native --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Package, verify both slices and launch from DMG
-        run: bash packaging/macos.sh
+        run: |
+          set -o pipefail
+          if ! bash -x packaging/macos.sh 2>&1 | tee package.log; then
+            tail -n 14 package.log | cut -c1-240 | while read -r msg; do echo "::error::${msg//%/%25}"; done
+            exit 1
+          fi
       - name: Pass verified DMG to stable release
         uses: actions/upload-artifact@v4
         with:

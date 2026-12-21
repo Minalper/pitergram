@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+trap 'echo "::error file=packaging/macos.sh,line=$LINENO::macOS packaging failed with status $?" >&2' ERR
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)
 [[ "$GITHUB_REF_NAME" == "macos-$version-beta."* || "$GITHUB_REF_NAME" == "candidate-$version" ]]
 [[ $(awk -F '"' '/^version = / {print $2;exit}' native/Cargo.toml) == "$version" ]]
@@ -42,7 +43,8 @@ kill -0 "$pid"
 ps -p "$pid" -o pid,rss,comm
 kill "$pid"
 wait "$pid" || true
-hdiutil detach "$work/mounted"
+# Spotlight can still have the image open after the smoke test.
+hdiutil detach "$work/mounted" || { sleep 3; hdiutil detach "$work/mounted"; }
 trap - EXIT
 bash packaging/test-swap.sh
 xattr -w com.apple.quarantine '0081;60000000;Pitergram;' "$dmg"

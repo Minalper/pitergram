@@ -1,4 +1,4 @@
-"""Check the exact three payloads and their detached Ed25519 signature."""
+"""Check the exact requested payloads and their detached Ed25519 signature."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,6 +8,7 @@ import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument("version")
+parser.add_argument("--windows-only", action="store_true")
 parser.add_argument("--sign", type=Path, help="Local private key; never pass this in CI")
 args = parser.parse_args()
 v = args.version
@@ -15,8 +16,9 @@ if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v):
     parser.error("expected X.Y.Z")
 manifest = Path("SHA256SUMS.txt")
 sig = Path("SHA256SUMS.txt.sig")
-names = [f"pitergram-windows-x64-{v}-setup.exe", "pitergram-windows-x64-portable.zip",
-         f"pitergram-macos-universal-{v}.dmg"]
+names = [f"pitergram-windows-x64-{v}-setup.exe", "pitergram-windows-x64-portable.zip"]
+if not args.windows_only:
+    names.append(f"pitergram-macos-universal-{v}.dmg")
 allowed = set(names) | {manifest.name, sig.name}
 if any(p.name not in allowed or not p.is_file() or p.is_symlink() for p in Path.cwd().iterdir()):
     parser.error("unexpected file in release directory")

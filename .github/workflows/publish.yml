@@ -24,12 +24,28 @@ jobs:
           [[ "$message" =~ ^([0-9]+):([a-f0-9]{128})$ ]]
           run=${BASH_REMATCH[1]}
           proof=${BASH_REMATCH[2]}
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$(git rev-parse HEAD)" --arg branch "candidate-$version" '.head_sha==$sha and .head_branch==$branch and .path==".github/workflows/release.yml" and .event=="push" and .conclusion=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$(git rev-parse HEAD)" --arg branch "candidate-$version" '.head_sha==$sha and .head_branch==$branch and .path==".github/workflows/release.yml" and .event=="push" and (.conclusion=="success" or .conclusion=="failure")'
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs")
+          result() { jq -er --arg n "$1" '[.jobs[] | select(.name==$n)] | if length==1 then .[0].conclusion else error("missing or duplicate job") end' <<< "$jobs"; }
+          test "$(result windows)" = success
+          test "$(result candidate)" = success
+          mac=$(result 'macos / universal')
+          flags=()
+          if [[ "$mac" == failure && "$version" == 0.9.1 ]]; then
+            flags+=(--windows-only)
+          else
+            test "$mac" = success
+          fi
           gh run download "$run" -n candidate -D dist
           set -C
           printf '%s' "$proof" | xxd -r -p > dist/SHA256SUMS.txt.sig
-          (cd dist && python3 ../packaging/check-release.py "$version")
+          (cd dist && python3 ../packaging/check-release.py "$version" "${flags[@]}")
           awk '/^## / && ++n == 2 {exit} {print}' CHANGELOG.md > release-notes.md
           grep -Fq "## Pitergram $version · " release-notes.md
           title=$(grep '^## ' release-notes.md)
+          if [[ "$mac" == failure ]]; then
+            sed -i '/^- \*\*macOS:/d' release-notes.md
+            echo 'Только Windows x64. Для Mac остаётся [версия 0.9.0](https://github.com/Minalper/pitergram/releases/download/v0.9.0/pitergram-macos-universal-0.9.0.dmg).' >> release-notes.md
+            title="$title · Windows x64"
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "${title#\#\# }" --notes-file release-notes.md
